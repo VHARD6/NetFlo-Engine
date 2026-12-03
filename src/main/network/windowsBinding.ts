@@ -109,6 +109,10 @@ export async function resolveHostToIpv4(host: string): Promise<string> {
 
   const lookup = await dns.lookup(normalized, { family: 4 });
   const ip = normalizeHost(lookup.address);
+  if (dnsCache.size >= 1000) {
+    const oldestKey = dnsCache.keys().next().value;
+    if (oldestKey !== undefined) dnsCache.delete(oldestKey);
+  }
   dnsCache.set(normalized, {
     ip,
     expires: Date.now() + DNS_CACHE_TTL_MS,

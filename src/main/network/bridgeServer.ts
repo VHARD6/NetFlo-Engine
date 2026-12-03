@@ -27,7 +27,10 @@ export class BridgeServer extends EventEmitter {
     this.port = port;
   }
 
-  start(): Promise<void> {
+  async start(): Promise<void> {
+    if (this.server) {
+      await this.stop();
+    }
     return new Promise((resolve, reject) => {
       this.server = http.createServer((req, res) => this.handleRequest(req, res));
       this.server.on('connection', (socket: net.Socket) => {
