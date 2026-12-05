@@ -26,9 +26,19 @@ try {
   const distDest = path.join(stagingDir, 'dist');
   fs.cpSync(distSrc, distDest, { recursive: true, force: true });
 
-  // 3. Copy package.json
+  // 3. Copy package.json and app icons
   console.log('[Repack] Copying updated package.json...');
   fs.copyFileSync(path.join(projectRoot, 'package.json'), path.join(stagingDir, 'package.json'));
+
+  const resDest = path.join(stagingDir, 'resources');
+  fs.mkdirSync(resDest, { recursive: true });
+  for (const iconFile of ['icon.ico', 'icon.png']) {
+    const srcIcon = path.join(projectRoot, 'resources', iconFile);
+    if (fs.existsSync(srcIcon)) {
+      fs.copyFileSync(srcIcon, path.join(resDest, iconFile));
+      fs.copyFileSync(srcIcon, path.join(projectRoot, 'release', 'win-unpacked', 'resources', iconFile));
+    }
+  }
 
   // 4. Repack asar
   console.log('[Repack] Packing updated app.asar...');

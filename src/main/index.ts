@@ -94,14 +94,26 @@ app.on('before-quit', (e) => {
   isQuitting = true;
 });
 
+function resolveIconPath(): string | undefined {
+  const candidates = [
+    path.join(__dirname, '../../resources/icon.ico'),
+    path.join(__dirname, '../../resources/icon.png'),
+    path.join(process.resourcesPath, 'icon.ico'),
+    path.join(process.resourcesPath, 'icon.png'),
+  ];
+  return candidates.find((p) => fs.existsSync(p));
+}
+
 // ─── Window creation ─────────────────────────────────────────
 function createWindow(): void {
+  const iconPath = resolveIconPath();
   mainWindow = new BrowserWindow({
     width: 1100,
     height: 720,
     minWidth: 800,
     minHeight: 560,
     title: 'NetFlo',
+    icon: iconPath,
     backgroundColor: '#0f172a', // slate-900 dark background
     titleBarStyle: 'hidden',
     titleBarOverlay: {
@@ -188,11 +200,8 @@ function createWindow(): void {
 // ─── Tray ─────────────────────────────────────────────────────
 function createTray(): void {
   try {
-    let iconPath = path.join(__dirname, '../../resources/icon.ico');
-    if (!fs.existsSync(iconPath)) {
-      iconPath = path.join(process.resourcesPath, 'icon.ico');
-    }
-    const icon = fs.existsSync(iconPath)
+    const iconPath = resolveIconPath();
+    const icon = iconPath
       ? nativeImage.createFromPath(iconPath)
       : nativeImage.createEmpty();
     if (icon.isEmpty()) {
