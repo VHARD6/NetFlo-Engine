@@ -114,7 +114,7 @@ export default function App() {
   return (
     <div className="flex flex-col h-screen bg-canvas text-zinc-100 select-none overflow-hidden">
       {/* ── Frameless Titlebar ───────────────────────────────── */}
-      <header className="drag-region flex items-center justify-between px-4 h-9 bg-panel border-b border-white/[0.06] shrink-0">
+      <header className="drag-region flex items-center justify-between pl-4 pr-36 h-9 bg-panel border-b border-white/[0.06] shrink-0">
         <div className="flex items-center gap-2.5 no-drag">
           <div className="w-4 h-4 rounded bg-gradient-to-tr from-indigo-600 to-indigo-400 flex items-center justify-center text-white shadow-[0_0_10px_rgba(99,102,241,0.5)]">
             <IconWifi size={10} />
@@ -182,10 +182,10 @@ export default function App() {
                     type="button"
                     onClick={() => setActiveTab(item.id)}
                     className={`
-                      w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-medium transition-all cursor-pointer
+                      w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-medium transition-all cursor-pointer border-l-2
                       ${isActive
-                        ? 'bg-indigo-500/[0.12] text-white border-l-2 border-indigo-400 font-semibold shadow-[inset_0_0_12px_rgba(99,102,241,0.06)]'
-                        : 'text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.03]'
+                        ? 'bg-indigo-500/[0.12] text-white border-indigo-400 font-semibold shadow-[inset_0_0_12px_rgba(99,102,241,0.06)]'
+                        : 'border-transparent text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.03]'
                       }
                     `}
                   >
@@ -197,7 +197,7 @@ export default function App() {
                     </div>
                     {item.badge && (
                       <span
-                        className={`text-[9px] px-1.5 py-0.2 rounded font-mono uppercase ${
+                        className={`text-[9px] px-1.5 py-0.5 rounded font-mono uppercase ${
                           item.badge === 'Alert'
                             ? 'bg-amber-500/20 text-amber-300'
                             : isActive
@@ -268,7 +268,7 @@ export default function App() {
             <div className="space-y-5">
               {/* Elevated Telemetry Hero Console with Ambient Lighting */}
               <div className="glass-panel p-5 bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-indigo-950/30 via-[#0e1017] to-[#0a0b10] space-y-4">
-                <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-4">
+                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
                   <div>
                     <span className="section-label block mb-1.5 text-zinc-400">
                       Live Aggregated Throughput
@@ -278,11 +278,11 @@ export default function App() {
                         {formatSpeed(totalThroughput)}
                       </span>
                       <div className="flex items-center gap-2">
-                        <span className="badge-green px-2.5 py-1 text-xs">
-                          <IconArrowDown size={11} className="mr-1 inline" /> {formatSpeed(totalRxBps)}
+                        <span className="badge-green px-2.5 py-1 text-xs gap-1">
+                          <IconArrowDown size={11} /> {formatSpeed(totalRxBps)}
                         </span>
-                        <span className="badge-blue px-2.5 py-1 text-xs">
-                          <IconArrowUp size={11} className="mr-1 inline" /> {formatSpeed(totalTxBps)}
+                        <span className="badge-blue px-2.5 py-1 text-xs gap-1">
+                          <IconArrowUp size={11} /> {formatSpeed(totalTxBps)}
                         </span>
                       </div>
                     </div>
