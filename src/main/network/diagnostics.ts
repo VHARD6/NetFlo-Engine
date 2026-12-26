@@ -134,9 +134,9 @@ export async function runNetworkDiagnostics(ctx: DiagnosticContext): Promise<Dia
     const speedTest = await measureAdapterDownloadMbps(adapter.ifIndex);
     const warnings: string[] = [];
 
-    if (adapter.type === 'usb-tether' && adapter.metric === 9999 && !ctx.systemProxyActive) {
+    if (adapter.type === 'usb-tether' && adapter.metric === 9999) {
       warnings.push(
-        'Metric is set to 9999 while System Proxy is OFF — Windows forces all direct apps onto Wi-Fi instead of this 5G tether.'
+        'Metric is set to 9999 — Windows forces direct/non-proxy apps (qBittorrent, QUIC/HTTP3, games) onto Wi-Fi instead of this tether. Click Restore Network Defaults to reset to automatic.'
       );
     }
 

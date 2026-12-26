@@ -23,7 +23,7 @@ import { pingAllAdapters } from './network/pinger';
 import { OsStatsMonitor } from './network/osStats';
 import { runNetworkDiagnostics } from './network/diagnostics';
 import { applyWcmFix } from './fixes/wcmFix';
-import { fixUsbTetherMetrics, revertUsbTetherMetrics } from './fixes/metricFix';
+import { revertUsbTetherMetrics } from './fixes/metricFix';
 import { detectKillerSuite } from './fixes/killerDetect';
 import { tetherAssistant } from './fixes/tetherAssistant';
 import { resetRoundRobin } from './network/dispatcher';
@@ -94,6 +94,7 @@ export class NetFloEngine extends EventEmitter {
   private osStats: OsStatsMonitor;
   private pingCache = new Map<number, number>();
   private pingFailCounts = new Map<number, number>();
+  private measuredCapacities = new Map<number, number>(); // ifIndex -> bytes/sec from direct diagnostics
   private flowTracker = new Map<string, ActiveFlowEntry>();
   private noticeSeq = 0;
 
@@ -344,9 +345,10 @@ export class NetFloEngine extends EventEmitter {
       await this.bridgeServer.start();
       this.log(`[Engine] Local Bridge API started on 127.0.0.1:${BRIDGE_PORT}`);
 
-      // Evaluate tether assistant — only override route metric to 9999 when System Proxy is active
-      // so non-proxy apps keep full 5G handset bandwidth when direct routing is used.
-      tetherAssistant.evaluateAdapters(this.state.adapters, { autoMetricFix: this.state.systemProxyActive });
+      // Evaluate tether assistant without overriding route metric to 9999.
+      // IP_UNICAST_IF already bypasses route metrics for proxied sockets, and forcing
+      // metric=9999 starves direct non-proxy apps (qBittorrent, QUIC, games) off 5G tethers.
+      tetherAssistant.evaluateAdapters(this.state.adapters, { autoMetricFix: false });
       this.state.tetherAssistant = tetherAssistant.getState();
 
       // Start stats collection
@@ -453,7 +455,7 @@ export class NetFloEngine extends EventEmitter {
     if (this.state.status === 'running') {
       if (enabled) {
         enableSystemProxy(this.state.socksPort, this.state.lanGateway.httpPort);
-        tetherAssistant.evaluateAdapters(this.state.adapters, { autoMetricFix: true });
+        tetherAssistant.evaluateAdapters(this.state.adapters, { autoMetricFix: false });
         this.state.tetherAssistant = tetherAssistant.getState();
         this.log('[Engine] Windows system proxy enabled (HTTP/HTTPS and browser traffic routed to NetFlo)');
       } else {
@@ -728,6 +730,9 @@ export class NetFloEngine extends EventEmitter {
     for (const r of report.adapters) {
       const speedText = r.downloadMbps !== null ? `${r.downloadMbps} Mbps` : `error (${r.error ?? 'failed'})`;
       this.log(`[Diagnostics] ${r.name}: ${speedText}, ping ${r.pingMs}ms, link ${r.linkSpeedMbps} Mbps, metric ${r.metric ?? 'auto'}`);
+      if (r.downloadMbps !== null && r.downloadMbps > 0) {
+        this.measuredCapacities.set(r.ifIndex, Math.round((r.downloadMbps * 1_000_000) / 8));
+      }
       if (r.pingMs > 0 && r.pingMs < 999) {
         this.pingCache.set(r.ifIndex, r.pingMs);
         this.pool.updatePing(r.ifIndex, r.pingMs);
@@ -766,16 +771,13 @@ export class NetFloEngine extends EventEmitter {
     this.refreshAdapters();
     const curr = this.state.adapters.map(a => `${a.ifIndex}:${a.status}:${a.metric ?? ''}`).join(',');
 
-    // Only auto-apply metric=9999 when System Proxy is active and engine is running
-    const shouldAutoMetric = this.state.status === 'running' && this.state.systemProxyActive;
-    tetherAssistant.evaluateAdapters(this.state.adapters, { autoMetricFix: shouldAutoMetric });
+    // Never auto-override USB tether route metric to 9999 during polling; keep it manual-only
+    // so direct non-proxy apps are never starved off faster 5G USB tethers.
+    tetherAssistant.evaluateAdapters(this.state.adapters, { autoMetricFix: false });
     this.state.tetherAssistant = tetherAssistant.getState();
     this.state.lanGateway.localIp = getPrimaryLocalIp(this.state.adapters);
 
     if (prev !== curr) {
-      if (shouldAutoMetric) {
-        fixUsbTetherMetrics(this.state.adapters);
-      }
       this.pool.updateAdapters(this.state.adapters);
       this.socksServer.updateAdapters(this.state.adapters, this.state.mode);
       this.httpProxyServer.updateAdapters(this.state.adapters, this.state.mode);
@@ -888,8 +890,15 @@ export class NetFloEngine extends EventEmitter {
       const directBypassTxBps = Math.max(0, osTxBps - txBps);
       const peakRxBps = Math.max(ps?.peakRxBps ?? 0, osRxBps);
 
-      if (peakRxBps > 0) {
-        capacityMap.set(adapter.ifIndex, peakRxBps);
+      // Feed weighted dispatch strictly from proxy-measured peak or direct diagnostic speed test.
+      // Never feed osRxBps here, because non-proxy apps (e.g. qBittorrent on Wi-Fi) create a
+      // feedback loop that starves the secondary adapter in Combine Speed (Smart) mode.
+      const dispatchCapacityBps = Math.max(
+        ps?.peakRxBps ?? 0,
+        this.measuredCapacities.get(adapter.ifIndex) ?? 0
+      );
+      if (dispatchCapacityBps > 0) {
+        capacityMap.set(adapter.ifIndex, dispatchCapacityBps);
       }
 
       merged.push({

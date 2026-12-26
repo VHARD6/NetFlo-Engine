@@ -114,7 +114,7 @@ export class TetherAssistant extends EventEmitter {
       this.state.lastOptimizedTime = Date.now();
 
       this.emit('log',
-        `[Tether Assistant] 📱 Phone tether detected: "${adapter.name}". Metric set to 9999, WCM policy secured.`
+        `[Tether Assistant] Phone tether detected: "${adapter.name}". Metric set to 9999, WCM policy secured.`
       );
       return metricOk;
     } catch (e) {
