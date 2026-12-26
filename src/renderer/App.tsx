@@ -41,8 +41,11 @@ export default function App() {
   const {
     state,
     stats,
+    chartHistory,
     logs,
     loading,
+    diagnostics,
+    diagnosticsRunning,
     start,
     stop,
     setMode,
@@ -60,11 +63,13 @@ export default function App() {
     setAutoTurbo,
     setLanGateway,
     optimizeTether,
+    runDiagnostics,
     isRunning,
     isStopped,
   } = useNetFlo();
 
   const [activeTab, setActiveTab] = useState<TabId>('overview');
+  const [chartSource, setChartSource] = useState<'os' | 'proxy'>('os');
 
   if (!state) {
     return (
@@ -77,14 +82,23 @@ export default function App() {
     );
   }
 
-  // Calculate live aggregate bandwidth
-  let totalRxBps = 0;
-  let totalTxBps = 0;
+  // Calculate live aggregate bandwidth (both proxy-bonded and total OS NIC)
+  let proxyRxBps = 0;
+  let proxyTxBps = 0;
+  let osRxBps = 0;
+  let osTxBps = 0;
   for (const s of stats) {
-    totalRxBps += s.rxBps;
-    totalTxBps += s.txBps;
+    proxyRxBps += s.rxBps;
+    proxyTxBps += s.txBps;
+    osRxBps += s.osRxBps ?? s.rxBps;
+    osTxBps += s.osTxBps ?? s.txBps;
   }
-  const totalThroughput = totalRxBps + totalTxBps;
+  const proxyTotal = proxyRxBps + proxyTxBps;
+  const osTotal = osRxBps + osTxBps;
+  const activeRxBps = chartSource === 'os' ? osRxBps : proxyRxBps;
+  const activeTxBps = chartSource === 'os' ? osTxBps : proxyTxBps;
+  const totalThroughput = chartSource === 'os' ? osTotal : proxyTotal;
+  const showBypassHint = osTotal > 64 * 1024 && (!state.systemProxyActive || proxyTotal < osTotal * 0.4);
 
   const connectedAdapters = state.adapters.filter(a => a.status === 'connected' && a.includedInBonding);
 
@@ -271,7 +285,9 @@ export default function App() {
                 <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
                   <div>
                     <span className="section-label block mb-1.5 text-zinc-400">
-                      Live Aggregated Throughput
+                      {chartSource === 'os'
+                        ? 'Live Total OS Throughput (All Apps)'
+                        : 'Live Proxy-Bonded Throughput (Via NetFlo)'}
                     </span>
                     <div className="flex items-baseline gap-3.5 flex-wrap">
                       <span className="text-4xl font-mono font-bold tracking-tight text-white drop-shadow-[0_2px_16px_rgba(99,102,241,0.35)]">
@@ -279,16 +295,45 @@ export default function App() {
                       </span>
                       <div className="flex items-center gap-2">
                         <span className="badge-green px-2.5 py-1 text-xs gap-1">
-                          <IconArrowDown size={11} /> {formatSpeed(totalRxBps)}
+                          <IconArrowDown size={11} /> {formatSpeed(activeRxBps)}
                         </span>
                         <span className="badge-blue px-2.5 py-1 text-xs gap-1">
-                          <IconArrowUp size={11} /> {formatSpeed(totalTxBps)}
+                          <IconArrowUp size={11} /> {formatSpeed(activeTxBps)}
                         </span>
                       </div>
                     </div>
+                    <div className="text-[11px] font-mono text-zinc-500 mt-1.5 flex items-center gap-3 flex-wrap">
+                      <span>
+                        Proxy-bonded: <span className="text-indigo-300">{formatSpeed(proxyTotal)}</span>
+                      </span>
+                      <span>
+                        OS Total: <span className="text-zinc-300">{formatSpeed(osTotal)}</span>
+                      </span>
+                    </div>
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 flex-wrap justify-end">
+                    <div className="inline-flex rounded-md border border-white/[0.08] bg-white/[0.02] p-0.5 text-[10px] font-mono">
+                      <button
+                        type="button"
+                        onClick={() => setChartSource('os')}
+                        className={`px-2 py-0.5 rounded transition-colors ${
+                          chartSource === 'os' ? 'bg-indigo-500/30 text-white font-medium' : 'text-zinc-400 hover:text-zinc-200'
+                        }`}
+                      >
+                        OS Total
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setChartSource('proxy')}
+                        className={`px-2 py-0.5 rounded transition-colors ${
+                          chartSource === 'proxy' ? 'bg-indigo-500/30 text-white font-medium' : 'text-zinc-400 hover:text-zinc-200'
+                        }`}
+                      >
+                        Proxy
+                      </button>
+                    </div>
+
                     <button
                       type="button"
                       onClick={() => setActiveTab('routing')}
@@ -310,27 +355,57 @@ export default function App() {
                   </div>
                 </div>
 
+                {showBypassHint && (
+                  <div className="px-3 py-2 rounded-md border border-amber-500/25 bg-amber-500/10 text-[11px] text-amber-200 flex items-center justify-between gap-3">
+                    <span>
+                      {state.systemProxyActive
+                        ? 'Most active traffic is bypassing the Windows HTTP/SOCKS proxy (e.g. Steam, QUIC/HTTP3, games, or UDP).'
+                        : 'Traffic is downloading directly through Windows because System Proxy is OFF. Turn System Proxy ON while bonding to aggregate browser and HTTP/HTTPS apps.'}
+                    </span>
+                    {!state.systemProxyActive && isRunning && (
+                      <button
+                        type="button"
+                        onClick={() => setSystemProxy(true)}
+                        className="shrink-0 px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/30 text-amber-100 font-mono text-[10px]"
+                      >
+                        Enable Proxy
+                      </button>
+                    )}
+                  </div>
+                )}
+
                 {/* Ambient Real-Time Telemetry Graph */}
-                <div className="h-44 pt-2 border-t border-white/[0.06]">
-                  <ThroughputChart adapters={state.adapters} stats={stats} />
+                <div className="h-48 pt-2 border-t border-white/[0.06]">
+                  <ThroughputChart adapters={state.adapters} history={chartHistory} source={chartSource} />
                 </div>
               </div>
 
               {/* Physical Interfaces Section */}
               <div className="space-y-2">
-                <div className="flex items-center justify-between pb-1">
+                <div className="flex items-center justify-between pb-1 flex-wrap gap-2">
                   <span className="section-label">
                     Physical Interfaces ({connectedAdapters.length} of {state.adapters.length} Bonded)
                   </span>
-                  <button
-                    type="button"
-                    onClick={applyFixes}
-                    disabled={loading}
-                    className="text-[11px] text-zinc-400 hover:text-zinc-200 transition-colors flex items-center gap-1 cursor-pointer font-mono"
-                  >
-                    <IconRefresh size={11} />
-                    <span>Re-apply System Fixes</span>
-                  </button>
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={runDiagnostics}
+                      disabled={diagnosticsRunning}
+                      className="text-[11px] text-indigo-300 hover:text-indigo-200 transition-colors flex items-center gap-1 cursor-pointer font-mono disabled:opacity-40"
+                    >
+                      <IconActivity size={11} />
+                      <span>{diagnosticsRunning ? 'Testing Links...' : 'Speed & Bottleneck Test'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={applyFixes}
+                      disabled={loading}
+                      className="text-[11px] text-zinc-400 hover:text-zinc-200 transition-colors flex items-center gap-1 cursor-pointer font-mono"
+                    >
+                      <IconRefresh size={11} />
+                      <span>Re-apply System Fixes</span>
+                    </button>
+                  </div>
                 </div>
 
                 <AdapterList
@@ -338,8 +413,53 @@ export default function App() {
                   stats={stats}
                   onToggle={setAdapterIncluded}
                   disabled={!isRunning}
+                  systemProxyActive={state.systemProxyActive}
                 />
               </div>
+
+              {/* Speed & Bottleneck Diagnostic Report */}
+              {diagnostics && (
+                <div className="glass-panel p-4 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="section-label">Per-Adapter Speed & Bottleneck Diagnostics</span>
+                    <span className="text-[10px] font-mono text-zinc-500">
+                      {new Date(diagnostics.timestamp).toLocaleTimeString()}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {diagnostics.adapters.map(a => (
+                      <div key={a.ifIndex} className="p-3 rounded-lg bg-white/[0.02] border border-white/[0.06] space-y-1.5 font-mono text-[11px]">
+                        <div className="flex items-center justify-between">
+                          <span className="font-semibold text-zinc-100">{a.name}</span>
+                          <span className="text-emerald-400 font-bold">
+                            {a.downloadMbps !== null ? `${a.downloadMbps} Mbps` : `Failed (${a.error ?? 'err'})`}
+                          </span>
+                        </div>
+                        <div className="text-zinc-400 flex flex-wrap gap-x-3 gap-y-0.5 text-[10px]">
+                          <span>Link: {a.linkSpeedMbps > 0 ? `${a.linkSpeedMbps} Mbps` : 'Unknown'}</span>
+                          <span>Ping: {a.pingMs < 999 ? `${a.pingMs}ms` : 'Timeout'}</span>
+                          <span>MTU: {a.mtu || 'Unknown'}</span>
+                          <span>Metric v4/v6: {a.metric ?? 'auto'}/{a.ipv6Metric ?? 'auto'}</span>
+                        </div>
+                        {a.warnings.map((w, idx) => (
+                          <div key={idx} className="text-[10px] text-amber-300 font-sans leading-snug pt-0.5">
+                            {w}
+                          </div>
+                        ))}
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="border-t border-white/[0.06] pt-2.5 space-y-1">
+                    {diagnostics.findings.map((f, idx) => (
+                      <div key={idx} className="text-[11px] text-zinc-300 leading-snug">
+                        - {f}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {/* System-Wide Routing Preference Panel */}
               <div className="glass-panel p-4 space-y-3">
@@ -353,7 +473,7 @@ export default function App() {
                     <div className="min-w-0 flex-1">
                       <div className="font-semibold text-zinc-100">Windows System HTTP/HTTPS Proxy</div>
                       <div className="text-[11px] text-zinc-400 mt-0.5">
-                        Directs browser and desktop application traffic (Chrome, Edge, Google Drive, Steam) through NetFlo's multi-path bonding core.
+                        Directs browser and desktop application traffic (Chrome, Edge, Google Drive, Steam) through NetFlo's multi-path bonding core. Automatically cleared when stopped or closed.
                       </div>
                     </div>
                     <button
@@ -380,9 +500,12 @@ export default function App() {
                   {/* Wintun Virtual Device Row */}
                   <div className="py-3 px-3.5 flex items-center justify-between gap-4 interactive-row text-xs">
                     <div className="min-w-0 flex-1">
-                      <div className="font-semibold text-zinc-100">Wintun Layer 3 TUN Device</div>
+                      <div className="font-semibold text-zinc-100 flex items-center gap-2">
+                        <span>Wintun Layer 3 TUN Device</span>
+                        <span className="badge-gray text-[9px] py-0 px-1">Experimental</span>
+                      </div>
                       <div className="text-[11px] text-zinc-400 mt-0.5">
-                        Virtual network adapter driver for raw transparent IP packet bonding across non-proxy applications.
+                        Creates the Wintun virtual adapter driver only (raw IP packet forwarding is not yet active). Use System Proxy above for live bonding.
                       </div>
                     </div>
                     <button

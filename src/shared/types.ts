@@ -5,7 +5,7 @@
 
 export type AdapterType = 'wifi' | 'ethernet' | 'usb-tether' | 'virtual' | 'unknown';
 export type AdapterStatus = 'connected' | 'disconnected' | 'disabled';
-export type DispatchMode = 'round-robin' | 'failover' | 'gaming';
+export type DispatchMode = 'round-robin' | 'weighted' | 'failover' | 'gaming';
 export type NetFloStatus = 'stopped' | 'starting' | 'running' | 'stopping' | 'error';
 
 export interface NetworkAdapter {
@@ -15,6 +15,8 @@ export interface NetworkAdapter {
   name: string;
   /** Internal GUID/alias used by netsh */
   alias: string;
+  /** Hardware interface description */
+  description?: string;
   type: AdapterType;
   status: AdapterStatus;
   /** IPv4 address if connected */
@@ -25,10 +27,18 @@ export interface NetworkAdapter {
   mac: string;
   /** Link speed in Mbps (0 if disconnected) */
   speedMbps: number;
+  /** Receive link speed in Mbps if available */
+  rxSpeedMbps?: number;
+  /** Transmit link speed in Mbps if available */
+  txSpeedMbps?: number;
+  /** Interface MTU in bytes */
+  mtu?: number;
   /** Gateway IP for this adapter */
   gateway?: string;
-  /** Current route metric (lower = preferred by Windows) */
+  /** Current IPv4 route metric (lower = preferred by Windows) */
   metric?: number;
+  /** Current IPv6 route metric if available */
+  ipv6Metric?: number;
   /** Whether this adapter is currently included in NetFlo bonding */
   includedInBonding: boolean;
   /** Whether Killer Network prioritization is detected on this adapter */
@@ -38,18 +48,65 @@ export interface NetworkAdapter {
 export interface AdapterStats {
   ifIndex: number;
   name: string;
-  /** Bytes sent in the last interval */
+  /** Cumulative bytes sent through NetFlo proxy */
   txBytes: number;
-  /** Bytes received in the last interval */
+  /** Cumulative bytes received through NetFlo proxy */
   rxBytes: number;
-  /** Bytes per second sent (calculated) */
+  /** Bytes per second sent through NetFlo proxy */
   txBps: number;
-  /** Bytes per second received (calculated) */
+  /** Bytes per second received through NetFlo proxy */
   rxBps: number;
-  /** Ping to 8.8.8.8 in ms (updated every ~5s) */
+  /** Total OS NIC bytes per second sent (all apps, including non-proxy) */
+  osTxBps?: number;
+  /** Total OS NIC bytes per second received (all apps, including non-proxy) */
+  osRxBps?: number;
+  /** Total OS NIC bytes sent in current app session */
+  osSessionTxBytes?: number;
+  /** Total OS NIC bytes received in current app session */
+  osSessionRxBytes?: number;
+  /** Traffic bypassing NetFlo proxy (osRxBps - rxBps) */
+  directBypassRxBps?: number;
+  /** Traffic bypassing NetFlo proxy (osTxBps - txBps) */
+  directBypassTxBps?: number;
+  /** Recent peak receive rate observed on this adapter (bytes/sec) */
+  peakRxBps?: number;
+  /** Packet errors/discards delta reported by OS */
+  inErrors?: number;
+  outErrors?: number;
+  inDiscards?: number;
+  outDiscards?: number;
+  /** Ping to 8.8.8.8 in ms (updated every ~5-10s) */
   pingMs: number;
   /** Number of active connections routed through this adapter */
   activeConnections: number;
+}
+
+export interface AdapterDiagnosticResult {
+  ifIndex: number;
+  name: string;
+  type: AdapterType;
+  linkSpeedMbps: number;
+  mtu: number;
+  ipv4?: string;
+  ipv6?: string;
+  metric?: number;
+  ipv6Metric?: number;
+  pingMs: number;
+  downloadMbps: number | null;
+  error?: string;
+  warnings: string[];
+}
+
+export interface DiagnosticReport {
+  timestamp: number;
+  systemProxyActive: boolean;
+  engineRunning: boolean;
+  mode: DispatchMode;
+  killerActive: boolean;
+  killerServices: string[];
+  autoTurboActive: boolean;
+  adapters: AdapterDiagnosticResult[];
+  findings: string[];
 }
 
 export interface AdapterQuota {
@@ -187,6 +244,7 @@ export const IPC = {
   SET_AUTO_TURBO: 'netflo:set-auto-turbo',
   SET_LAN_GATEWAY: 'netflo:set-lan-gateway',
   OPTIMIZE_TETHER: 'netflo:optimize-tether',
+  RUN_DIAGNOSTICS: 'netflo:run-diagnostics',
 } as const;
 
 

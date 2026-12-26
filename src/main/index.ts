@@ -61,6 +61,7 @@ app.whenReady().then(async () => {
   await engine.applySystemFixes().catch((err) => {
     console.error('[NetFlo] Failed to apply system fixes:', err);
   });
+  engine.startTelemetry();
 
   app.on('activate', () => {
     if (mainWindow) {
@@ -74,11 +75,13 @@ app.whenReady().then(async () => {
 });
 
 app.on('window-all-closed', () => {
+  engine?.stopTelemetry();
   disableSystemProxy();
   app.quit();
 });
 
 app.on('before-quit', (e) => {
+  engine?.stopTelemetry();
   if (isQuitting) return;
   if (engine && engine.getState().status !== 'stopped' && !isStoppingEngine) {
     e.preventDefault();

@@ -18,11 +18,18 @@ interface ModeOption {
 
 const MODES: ModeOption[] = [
   {
+    value: 'weighted',
+    label: 'Weighted Capacity Balancing',
+    badge: 'Best for 5G + Wi-Fi',
+    icon: <IconLayers size={14} className="text-emerald-400" />,
+    description: 'Steers proportionally more concurrent streams to the faster link (using live observed peak throughput and link speed) so a fast 5G handset is never capped by a slower Wi-Fi plan.',
+  },
+  {
     value: 'round-robin',
     label: 'Round-Robin Stream Balancing',
-    badge: 'Aggregated Speed',
+    badge: 'Equal Split',
     icon: <IconLayers size={14} className="text-indigo-400" />,
-    description: 'Distributes concurrent TCP flows across all bonded interfaces, pooling download and upload bandwidth for multi-stream tasks.',
+    description: 'Distributes concurrent TCP flows evenly (1:1) across all bonded interfaces. Best when both links have similar speeds.',
   },
   {
     value: 'failover',

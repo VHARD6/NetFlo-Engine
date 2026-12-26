@@ -37,9 +37,13 @@ export class TetherAssistant extends EventEmitter {
 
   /**
    * Evaluates the current list of adapters. If a new tether adapter is detected,
-   * auto-optimizes its routing metric and ensures WCM policy is active.
+   * optionally auto-optimizes its routing metric and ensures WCM policy is active.
    */
-  evaluateAdapters(adapters: NetworkAdapter[]): TetherAssistantState {
+  evaluateAdapters(
+    adapters: NetworkAdapter[],
+    options?: { autoMetricFix?: boolean }
+  ): TetherAssistantState {
+    const autoMetricFix = options?.autoMetricFix ?? true;
     const tether = adapters.find(a => this.isTetherAdapter(a));
 
     if (!tether) {
@@ -55,7 +59,7 @@ export class TetherAssistant extends EventEmitter {
     const isConnected = tether.status === 'connected';
 
     // If newly connected or not yet optimized
-    if (isConnected && this.lastOptimizedAdapterIndex !== tether.ifIndex) {
+    if (isConnected && autoMetricFix && this.lastOptimizedAdapterIndex !== tether.ifIndex) {
       const optimized = this.optimize(tether);
       this.state = {
         detected: true,
@@ -67,6 +71,17 @@ export class TetherAssistant extends EventEmitter {
       };
       this.lastOptimizedAdapterIndex = tether.ifIndex;
       this.emit('tether-optimized', tether);
+    } else if (!autoMetricFix && isConnected) {
+      // Do not sabotage direct 5G bandwidth with metric=9999 when System Proxy is off
+      this.lastOptimizedAdapterIndex = null;
+      this.state = {
+        detected: true,
+        adapterName: tether.name,
+        ifIndex: tether.ifIndex,
+        status: 'detected',
+        lastOptimizedTime: this.state.lastOptimizedTime,
+        wcmProtected: this.state.wcmProtected,
+      };
     } else {
       this.state = {
         detected: true,

@@ -54,6 +54,7 @@ export class Socks5Server extends EventEmitter {
   private connectionCount = 0;
   private meetingShieldActive = true;
   private adapterPings = new Map<number, number>();
+  private adapterCapacities = new Map<number, number>();
   private appRules: AppRule[] = [];
   private portRules: PortRule[] = [];
   private autoTurbo: AutoTurboConfig = {
@@ -91,6 +92,10 @@ export class Socks5Server extends EventEmitter {
 
   updatePings(pings: Map<number, number>): void {
     this.adapterPings = pings;
+  }
+
+  updateCapacities(capacities: Map<number, number>): void {
+    this.adapterCapacities = capacities;
   }
 
   getActiveClientCount(): number {
@@ -255,6 +260,7 @@ export class Socks5Server extends EventEmitter {
           {
             meetingShieldActive: this.meetingShieldActive,
             adapterPings: this.adapterPings,
+            adapterCapacities: this.adapterCapacities,
             appRules: this.appRules,
             portRules: this.portRules,
             autoTurbo: this.autoTurbo,

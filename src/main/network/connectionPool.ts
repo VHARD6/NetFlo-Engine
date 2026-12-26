@@ -18,8 +18,10 @@ interface AdapterPool {
   rxBytes: number;
   lastTxBytes: number;
   lastRxBytes: number;
+  lastSampleNs: bigint;
   txBps: number;
   rxBps: number;
+  peakRxBps: number;
   pingMs: number;
   activeConnections: number;
 }
@@ -48,6 +50,7 @@ export class ConnectionPool {
       if (!activeIndices.has(idx)) this.pools.delete(idx);
     }
 
+    const nowNs = process.hrtime.bigint();
     // Add pools for new adapters
     for (const adapter of adapters) {
       if (!activeIndices.has(adapter.ifIndex)) continue;
@@ -56,7 +59,9 @@ export class ConnectionPool {
           adapter,
           txBytes: 0, rxBytes: 0,
           lastTxBytes: 0, lastRxBytes: 0,
+          lastSampleNs: nowNs,
           txBps: 0, rxBps: 0,
+          peakRxBps: 0,
           pingMs: 0,
           activeConnections: 0,
         });
@@ -109,8 +114,32 @@ export class ConnectionPool {
     return socket;
   }
 
-  /** Get current stats snapshot for all pools */
+  /** Compute fresh bytes/sec using actual monotonic elapsed time */
+  public sampleRates(minIntervalSec = 0.2): void {
+    const nowNs = process.hrtime.bigint();
+    for (const pool of this.pools.values()) {
+      const dtSec = Number(nowNs - pool.lastSampleNs) / 1e9;
+      if (dtSec < minIntervalSec) continue;
+
+      const dTx = pool.txBytes - pool.lastTxBytes;
+      const dRx = pool.rxBytes - pool.lastRxBytes;
+      pool.txBps = dTx > 0 ? Math.round(dTx / dtSec) : 0;
+      pool.rxBps = dRx > 0 ? Math.round(dRx / dtSec) : 0;
+      if (pool.rxBps > pool.peakRxBps) {
+        pool.peakRxBps = pool.rxBps;
+      } else {
+        // Gentle decay so peak reflects recent real-world capacity
+        pool.peakRxBps = Math.round(pool.peakRxBps * 0.995);
+      }
+      pool.lastTxBytes = pool.txBytes;
+      pool.lastRxBytes = pool.rxBytes;
+      pool.lastSampleNs = nowNs;
+    }
+  }
+
+  /** Get current stats snapshot for all pools (sampling live rates) */
   getStats(): AdapterStats[] {
+    this.sampleRates(0.2);
     return Array.from(this.pools.values()).map(p => ({
       ifIndex: p.adapter.ifIndex,
       name: p.adapter.name,
@@ -118,22 +147,39 @@ export class ConnectionPool {
       rxBytes: p.rxBytes,
       txBps: p.txBps,
       rxBps: p.rxBps,
+      peakRxBps: p.peakRxBps,
       pingMs: p.pingMs,
       activeConnections: p.activeConnections,
     }));
   }
 
-  /** Start computing bytes/sec every second */
+  /** Get recent peak observed RX throughput map (ifIndex -> bytes/sec) */
+  getObservedCapacities(): Map<number, number> {
+    const map = new Map<number, number>();
+    for (const p of this.pools.values()) {
+      if (p.peakRxBps > 0) map.set(p.adapter.ifIndex, p.peakRxBps);
+    }
+    return map;
+  }
+
+  /** Zero live rates while retaining pools */
+  resetRates(): void {
+    const nowNs = process.hrtime.bigint();
+    for (const pool of this.pools.values()) {
+      pool.txBps = 0;
+      pool.rxBps = 0;
+      pool.lastTxBytes = pool.txBytes;
+      pool.lastRxBytes = pool.rxBytes;
+      pool.lastSampleNs = nowNs;
+    }
+  }
+
+  /** Start computing bytes/sec every 500ms */
   startStatsCollection(): void {
     if (this.statsInterval) return;
     this.statsInterval = setInterval(() => {
-      for (const pool of this.pools.values()) {
-        pool.txBps = pool.txBytes - pool.lastTxBytes;
-        pool.rxBps = pool.rxBytes - pool.lastRxBytes;
-        pool.lastTxBytes = pool.txBytes;
-        pool.lastRxBytes = pool.rxBytes;
-      }
-    }, 1000);
+      this.sampleRates(0.25);
+    }, 500);
   }
 
   stopStatsCollection(): void {
@@ -141,6 +187,7 @@ export class ConnectionPool {
       clearInterval(this.statsInterval);
       this.statsInterval = null;
     }
+    this.resetRates();
   }
 
   /** Update ping measurement for an adapter (called from pinger) */

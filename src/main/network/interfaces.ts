@@ -1,16 +1,16 @@
 import os from 'os';
 import { execSync } from 'child_process';
+import { getInterfaceInfo } from './osStats';
 import type { NetworkAdapter, AdapterType, AdapterStatus } from '../../shared/types';
 
 // ─── Interface Discovery ──────────────────────────────────────
-// Combines Node.js os.networkInterfaces() with netsh output
-// to build a richer picture than Node.js alone provides.
+// Combines Node.js os.networkInterfaces(), netsh, and native
+// iphlpapi GetIfEntry2 telemetry for real link speeds & MTU.
 
 interface NetshInterface {
   alias: string;
   ifIndex: number;
   metric?: number;
-  gateway?: string;
   type: string;
 }
 
@@ -45,6 +45,31 @@ function parseNetshInterfaces(): Map<string, NetshInterface> {
   return result;
 }
 
+/** Parse `netsh interface ipv6 show interfaces` metrics keyed by ifIndex */
+function parseNetshIpv6Metrics(): Map<number, number> {
+  const result = new Map<number, number>();
+  try {
+    const out = execSync('netsh interface ipv6 show interfaces', {
+      encoding: 'utf8',
+      timeout: 5000,
+      stdio: ['ignore', 'pipe', 'ignore'],
+      windowsHide: true,
+    });
+
+    for (const line of out.split(/\r?\n/)) {
+      const tokens = line.trim().split(/\s+/);
+      if (tokens.length >= 5 && /^\d+$/.test(tokens[0]) && /^\d+$/.test(tokens[1])) {
+        const ifIndex = parseInt(tokens[0], 10);
+        const metric = parseInt(tokens[1], 10);
+        result.set(ifIndex, metric);
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return result;
+}
+
 /** Get default gateway for each interface via route table */
 function parseGateways(): Map<number, string> {
   const gateways = new Map<number, string>();
@@ -74,29 +99,15 @@ function parseGateways(): Map<number, string> {
   return gateways;
 }
 
-/** Detect Killer Network suite — this will conflict with multi-adapter bonding */
+/** Detect Killer Network suite — delegates to killerDetect.ts for accurate active service matching */
 export function detectKillerServices(): string[] {
-  const killerServiceNames = [
-    'KillerNetworkService',
-    'KillerControlCenter',
-    'IntelNetworkHelperService',
-    'KillerAnalyticsService',
-  ];
-  const found: string[] = [];
   try {
-    const out = execSync('sc query type= all state= running', {
-      encoding: 'utf8',
-      timeout: 8000,
-      stdio: ['ignore', 'pipe', 'ignore'],
-      windowsHide: true,
-    });
-    for (const svc of killerServiceNames) {
-      if (out.includes(svc)) found.push(svc);
-    }
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { detectKillerSuite } = require('../fixes/killerDetect');
+    return detectKillerSuite().services;
   } catch {
-    // ignore
+    return [];
   }
-  return found;
 }
 
 function isPseudoInterface(name: string): boolean {
@@ -160,6 +171,7 @@ function getAdapterDescriptions(): Map<string, string> {
 export function getAdapters(): NetworkAdapter[] {
   const nodeIfaces = os.networkInterfaces();
   const netshIfaces = parseNetshInterfaces();
+  const ipv6Metrics = parseNetshIpv6Metrics();
   const gateways = parseGateways();
   const descriptions = getAdapterDescriptions();
   const adapters: NetworkAdapter[] = [];
@@ -177,42 +189,62 @@ export function getAdapters(): NetworkAdapter[] {
     const netsh = netshIfaces.get(name);
     const ifIndex = netsh?.ifIndex ?? 0;
     const gateway = ifIndex ? gateways.get(ifIndex) : undefined;
+    const info = ifIndex ? getInterfaceInfo(ifIndex) : null;
 
-    const desc = descriptions.get(name) ?? (ifIndex ? descriptions.get(String(ifIndex)) : '') ?? '';
+    const desc =
+      (info?.description || '') ||
+      descriptions.get(name) ||
+      (ifIndex ? descriptions.get(String(ifIndex)) : '') ||
+      '';
     const type = classifyAdapter(name, false, desc);
     const status: AdapterStatus = ipv4Addr ? 'connected' : 'disconnected';
 
     adapters.push({
       ifIndex,
       name,
-      alias: netsh?.alias ?? name,
+      alias: netsh?.alias ?? info?.alias ?? name,
+      description: desc || undefined,
       type,
       status,
       ipv4: ipv4Addr?.address,
       ipv6: ipv6Addr?.address,
       mac,
-      speedMbps: 0, // updated separately via systeminformation
+      speedMbps: info?.speedMbps ?? 0,
+      rxSpeedMbps: info?.rxSpeedMbps ?? 0,
+      txSpeedMbps: info?.txSpeedMbps ?? 0,
+      mtu: info?.mtu,
       gateway,
       metric: netsh?.metric,
+      ipv6Metric: ifIndex ? ipv6Metrics.get(ifIndex) : undefined,
       includedInBonding: status === 'connected' && type !== 'virtual',
-      killerDetected: false, // set after detectKillerServices()
+      killerDetected: false, // updated by engine after detectKillerSuite()
     });
   }
 
   // Also pick up disconnected physical adapters that netsh knows about
   for (const [name, ni] of netshIfaces.entries()) {
     if (isPseudoInterface(name) || adapters.find(a => a.name === name)) continue;
-    const desc = descriptions.get(name) ?? descriptions.get(String(ni.ifIndex)) ?? '';
+    const info = getInterfaceInfo(ni.ifIndex);
+    const desc =
+      (info?.description || '') ||
+      descriptions.get(name) ||
+      descriptions.get(String(ni.ifIndex)) ||
+      '';
     const type = classifyAdapter(name, false, desc);
     adapters.push({
       ifIndex: ni.ifIndex,
       name,
       alias: ni.alias,
+      description: desc || undefined,
       type,
       status: 'disconnected',
       mac: '00:00:00:00:00:00',
-      speedMbps: 0,
+      speedMbps: info?.speedMbps ?? 0,
+      rxSpeedMbps: info?.rxSpeedMbps ?? 0,
+      txSpeedMbps: info?.txSpeedMbps ?? 0,
+      mtu: info?.mtu,
       metric: ni.metric,
+      ipv6Metric: ipv6Metrics.get(ni.ifIndex),
       includedInBonding: false,
       killerDetected: false,
     });
@@ -221,27 +253,13 @@ export function getAdapters(): NetworkAdapter[] {
   return adapters.sort((a, b) => a.ifIndex - b.ifIndex);
 }
 
-/** Poll adapter speed (Mbps) via netsh — called every few seconds */
+/** Poll adapter link speeds (Mbps) via native iphlpapi GetIfEntry2 */
 export function getAdapterSpeeds(): Map<string, number> {
   const speeds = new Map<string, number>();
-  try {
-    const out = execSync('netsh interface show interface', {
-      encoding: 'utf8',
-      timeout: 5000,
-      stdio: ['ignore', 'pipe', 'ignore'],
-      windowsHide: true,
-    });
-    // Admin State  State       Type             Interface Name
-    // -------------------------------------------------------------------------
-    // Enabled      Connected   Dedicated        Wi-Fi
-    for (const line of out.split('\n')) {
-      const m = line.match(/Enabled\s+Connected\s+\S+\s+(.+)/);
-      if (m) {
-        speeds.set(m[1].trim(), 0); // placeholder; actual speed from systeminformation
-      }
-    }
-  } catch {
-    // ignore
+  const netshIfaces = parseNetshInterfaces();
+  for (const [name, ni] of netshIfaces.entries()) {
+    const info = getInterfaceInfo(ni.ifIndex);
+    speeds.set(name, info?.speedMbps ?? 0);
   }
   return speeds;
 }

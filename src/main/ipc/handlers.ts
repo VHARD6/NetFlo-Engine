@@ -18,7 +18,7 @@ import type {
 } from '../../shared/types';
 import { openKillerControlCenter } from '../fixes/killerDetect';
 
-const VALID_MODES: ReadonlySet<string> = new Set(['round-robin', 'failover', 'gaming']);
+const VALID_MODES: ReadonlySet<string> = new Set(['round-robin', 'weighted', 'failover', 'gaming']);
 const VALID_ACTIONS: ReadonlySet<string> = new Set(['disconnect', 'notify-only']);
 const VALID_PROTOCOLS: ReadonlySet<string> = new Set(['tcp', 'udp', 'both']);
 
@@ -281,5 +281,9 @@ export function setupIpcHandlers(
   ipcMain.handle(IPC.OPTIMIZE_TETHER, () => {
     engine.optimizeTether();
     return engine.getState();
+  });
+
+  ipcMain.handle(IPC.RUN_DIAGNOSTICS, async () => {
+    return engine.runDiagnostics();
   });
 }

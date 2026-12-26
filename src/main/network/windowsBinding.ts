@@ -27,6 +27,7 @@ let _initialized = false;
 let socketFn: any = null;
 let closesocket: any = null;
 let setsockopt: any = null;
+let getsockopt: any = null;
 let connectFn: any = null;
 let WSAGetLastError: any = null;
 let htons: any = null;
@@ -38,6 +39,8 @@ const SOCK_STREAM = 1;
 const IPPROTO_TCP = 6;
 const IPPROTO_IP = 0;
 const IP_UNICAST_IF = 31; // Windows-specific interface binding
+const SOL_SOCKET = 0xffff;
+const SO_ERROR = 0x1007;
 
 function initWinsock(): void {
   if (_initialized || process.platform !== 'win32') return;
@@ -55,6 +58,9 @@ function initWinsock(): void {
   closesocket = ws2.func('int __stdcall closesocket(uint64 s)');
   setsockopt = ws2.func(
     'int __stdcall setsockopt(uint64 s, int level, int optname, const uint8_t *optval, int optlen)'
+  );
+  getsockopt = ws2.func(
+    'int __stdcall getsockopt(uint64 s, int level, int optname, _Out_ uint8_t *optval, _Inout_ int *optlen)'
   );
   connectFn = ws2.func('int __stdcall connect(uint64 s, const sockaddr_in *name, int namelen)');
   WSAGetLastError = ws2.func('int __stdcall WSAGetLastError()');
@@ -168,7 +174,14 @@ export async function createBoundConnection(
 
   // 3. Allocate native Winsock TCP socket
   const sock = socketFn(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-  if (!sock || sock === 0xffffffff || sock === -1) {
+  if (
+    sock === null ||
+    sock === undefined ||
+    sock === 0 ||
+    sock === -1 ||
+    sock === 0xffffffff ||
+    String(sock) === '18446744073709551615'
+  ) {
     const err = WSAGetLastError ? WSAGetLastError() : -1;
     throw new Error(`[WindowsBinding] socket() failed: WSA error ${err}`);
   }
@@ -188,18 +201,40 @@ export async function createBoundConnection(
     );
   }
 
+  const addrVal = inet_addr(targetIp);
+  if (addrVal === 0xffffffff) {
+    closesocket(sock);
+    throw new Error(`[WindowsBinding] Invalid IPv4 address: ${targetIp}`);
+  }
+
   // 5. Perform asynchronous connect
   const target = {
     sin_family: AF_INET,
     sin_port: htons(dstPort),
-    sin_addr: inet_addr(targetIp),
+    sin_addr: addrVal,
     sin_zero: [0, 0, 0, 0, 0, 0, 0, 0],
   };
 
   return new Promise((resolve, reject) => {
     connectFn.async(sock, target, 16, (err: Error | null, res: number) => {
       if (err || res !== 0) {
-        const wsaErr = WSAGetLastError ? WSAGetLastError() : -1;
+        // Use socket-scoped SO_ERROR instead of thread-local WSAGetLastError()
+        // because connectFn.async ran on a worker thread.
+        let wsaErr = -1;
+        try {
+          if (getsockopt) {
+            const errBuf = Buffer.alloc(4, 0);
+            const lenArr = [4];
+            if (getsockopt(sock, SOL_SOCKET, SO_ERROR, errBuf, lenArr) === 0) {
+              wsaErr = errBuf.readInt32LE(0);
+            }
+          }
+          if (wsaErr <= 0 && WSAGetLastError) {
+            wsaErr = WSAGetLastError();
+          }
+        } catch {
+          wsaErr = -1;
+        }
         closesocket(sock);
         return reject(
           new Error(

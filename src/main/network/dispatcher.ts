@@ -24,13 +24,15 @@ export interface FlowKey {
 export interface DispatchOptions {
   meetingShieldActive?: boolean;
   adapterPings?: Map<number, number>; // ifIndex -> ping in ms
+  adapterCapacities?: Map<number, number>; // ifIndex -> observed bytes/sec
   appRules?: AppRule[];
   portRules?: PortRule[];
   autoTurbo?: AutoTurboConfig;
 }
 
-// ─── Round-Robin State ───────────────────────────────────────
+// ─── Round-Robin & Weighted State ────────────────────────────
 let rrIndex = 0;
+const weightedCurrent = new Map<number, number>();
 
 /** Check if flow is meeting / VoIP / WebRTC traffic (Zoom, Teams, Meet, Discord, etc.) */
 export function isMeetingTraffic(flow: FlowKey): boolean {
@@ -145,6 +147,9 @@ function dispatchByMode(
   if (active.length === 1) return active[0];
 
   switch (mode) {
+    case 'weighted':
+      return dispatchWeighted(active, options?.adapterCapacities);
+
     case 'gaming':
       return dispatchGaming(flow, active, options?.adapterPings);
 
@@ -155,6 +160,40 @@ function dispatchByMode(
     default:
       return roundRobin(active);
   }
+}
+
+function dispatchWeighted(
+  active: NetworkAdapter[],
+  capacities?: Map<number, number>
+): NetworkAdapter {
+  // Compute weight per adapter from observed peak throughput (bytes/sec) if available,
+  // otherwise fall back to reported OS link speed (Mbps), with a sensible floor so no
+  // connected link is completely starved.
+  let totalWeight = 0;
+  const weights = new Map<number, number>();
+  for (const adapter of active) {
+    const obsBps = capacities?.get(adapter.ifIndex) ?? 0;
+    const obsMbps = obsBps > 0 ? (obsBps * 8) / 1_000_000 : 0;
+    const base = obsMbps >= 1 ? obsMbps : (adapter.speedMbps > 0 ? adapter.speedMbps : 50);
+    const weight = Math.max(1, base);
+    weights.set(adapter.ifIndex, weight);
+    totalWeight += weight;
+  }
+
+  // Nginx-style smooth weighted round-robin
+  let best = active[0];
+  let bestScore = -Infinity;
+  for (const adapter of active) {
+    const w = weights.get(adapter.ifIndex) ?? 1;
+    const next = (weightedCurrent.get(adapter.ifIndex) ?? 0) + w;
+    weightedCurrent.set(adapter.ifIndex, next);
+    if (next > bestScore) {
+      bestScore = next;
+      best = adapter;
+    }
+  }
+  weightedCurrent.set(best.ifIndex, (weightedCurrent.get(best.ifIndex) ?? 0) - totalWeight);
+  return best;
 }
 
 function dispatchMeeting(
@@ -204,8 +243,9 @@ function roundRobin(active: NetworkAdapter[]): NetworkAdapter {
   return adapter;
 }
 
-/** Reset round-robin index (call when adapter list changes) */
+/** Reset round-robin and weighted indices (call when adapter list changes) */
 export function resetRoundRobin(): void {
   rrIndex = 0;
+  weightedCurrent.clear();
 }
 

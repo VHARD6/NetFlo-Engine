@@ -197,7 +197,7 @@ export class BridgeServer extends EventEmitter {
       // Route: POST /api/mode
       if (req.method === 'POST' && pathname === '/api/mode') {
         this.readJsonBody(req, (err, body) => {
-          if (err || !body || !['round-robin', 'failover', 'gaming'].includes(body.mode)) {
+          if (err || !body || !['round-robin', 'weighted', 'failover', 'gaming'].includes(body.mode)) {
             res.writeHead(400, { 'Content-Type': 'application/json' });
             res.end(JSON.stringify({ error: err ? err.message : 'Invalid mode specified' }));
             return;

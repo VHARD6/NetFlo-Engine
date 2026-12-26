@@ -20,13 +20,14 @@ import { execFileSync } from 'child_process';
 import type { NetworkAdapter } from '../../shared/types';
 
 const HIGH_METRIC = 9999;
+const modifiedAliases = new Set<string>();
 
 /** Detect adapters that are USB tethering (RNDIS) connections */
 export function getUsbTetherAdapters(adapters: NetworkAdapter[]): NetworkAdapter[] {
   return adapters.filter(a => a.type === 'usb-tether' && a.status === 'connected');
 }
 
-/** Set a high metric on USB tethering adapters to prevent route hijacking */
+/** Set a high metric on USB tethering adapters (IPv4 & IPv6) to prevent route hijacking */
 export function fixUsbTetherMetrics(adapters: NetworkAdapter[]): Map<string, boolean> {
   const results = new Map<string, boolean>();
   const usbAdapters = getUsbTetherAdapters(adapters);
@@ -38,7 +39,17 @@ export function fixUsbTetherMetrics(adapters: NetworkAdapter[]): Map<string, boo
         ['interface', 'ip', 'set', 'interface', adapter.alias, `metric=${HIGH_METRIC}`],
         { stdio: 'ignore', timeout: 5000, windowsHide: true }
       );
-      console.log(`[Metric] Set "${adapter.name}" metric to ${HIGH_METRIC} — prevents route hijacking`);
+      try {
+        execFileSync(
+          'netsh',
+          ['interface', 'ipv6', 'set', 'interface', adapter.alias, `metric=${HIGH_METRIC}`],
+          { stdio: 'ignore', timeout: 5000, windowsHide: true }
+        );
+      } catch {
+        // IPv6 may be disabled on some adapters
+      }
+      modifiedAliases.add(adapter.alias);
+      console.log(`[Metric] Set "${adapter.name}" IPv4/IPv6 metric to ${HIGH_METRIC} — prevents route hijacking`);
       results.set(adapter.name, true);
     } catch (e) {
       console.error(`[Metric] Failed to set metric for "${adapter.name}":`, e);
@@ -65,19 +76,33 @@ export function getInterfaceMetric(adapterAlias: string): number | null {
   return null;
 }
 
-/** Restore USB tethering adapters to automatic metric when NetFlo stops */
+/** Restore USB tethering adapters (and any previously modified aliases) to automatic metric */
 export function revertUsbTetherMetrics(adapters: NetworkAdapter[]): void {
-  const usbAdapters = getUsbTetherAdapters(adapters);
-  for (const adapter of usbAdapters) {
+  const aliasesToRevert = new Set<string>(modifiedAliases);
+  for (const adapter of getUsbTetherAdapters(adapters)) {
+    aliasesToRevert.add(adapter.alias);
+  }
+
+  for (const alias of aliasesToRevert) {
     try {
       execFileSync(
         'netsh',
-        ['interface', 'ip', 'set', 'interface', adapter.alias, 'metric=automatic'],
+        ['interface', 'ip', 'set', 'interface', alias, 'metric=automatic'],
         { stdio: 'ignore', timeout: 5000, windowsHide: true }
       );
-      console.log(`[Metric] Reverted "${adapter.name}" metric to automatic`);
+      try {
+        execFileSync(
+          'netsh',
+          ['interface', 'ipv6', 'set', 'interface', alias, 'metric=automatic'],
+          { stdio: 'ignore', timeout: 5000, windowsHide: true }
+        );
+      } catch {
+        // IPv6 may be disabled on some adapters
+      }
+      modifiedAliases.delete(alias);
+      console.log(`[Metric] Reverted "${alias}" IPv4/IPv6 metric to automatic`);
     } catch (e) {
-      console.warn(`[Metric] Failed to revert metric for "${adapter.name}":`, e);
+      console.warn(`[Metric] Failed to revert metric for "${alias}":`, e);
     }
   }
 }

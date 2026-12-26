@@ -33,6 +33,7 @@ export class HttpProxyServer extends EventEmitter {
   private mode: DispatchMode = 'round-robin';
   private meetingShieldActive = true;
   private adapterPings = new Map<number, number>();
+  private adapterCapacities = new Map<number, number>();
   private appRules: AppRule[] = [];
   private portRules: PortRule[] = [];
   private autoTurbo: AutoTurboConfig = {
@@ -71,6 +72,10 @@ export class HttpProxyServer extends EventEmitter {
 
   updatePings(pings: Map<number, number>): void {
     this.adapterPings = pings;
+  }
+
+  updateCapacities(capacities: Map<number, number>): void {
+    this.adapterCapacities = capacities;
   }
 
   getActiveClientCount(): number {
@@ -204,6 +209,7 @@ export class HttpProxyServer extends EventEmitter {
         {
           meetingShieldActive: this.meetingShieldActive,
           adapterPings: this.adapterPings,
+          adapterCapacities: this.adapterCapacities,
           appRules: this.appRules,
           portRules: this.portRules,
           autoTurbo: this.autoTurbo,
@@ -324,6 +330,7 @@ export class HttpProxyServer extends EventEmitter {
         {
           meetingShieldActive: this.meetingShieldActive,
           adapterPings: this.adapterPings,
+          adapterCapacities: this.adapterCapacities,
           appRules: this.appRules,
           portRules: this.portRules,
           autoTurbo: this.autoTurbo,
@@ -461,6 +468,7 @@ export class HttpProxyServer extends EventEmitter {
         {
           meetingShieldActive: this.meetingShieldActive,
           adapterPings: this.adapterPings,
+          adapterCapacities: this.adapterCapacities,
           appRules: this.appRules,
           portRules: this.portRules,
           autoTurbo: this.autoTurbo,

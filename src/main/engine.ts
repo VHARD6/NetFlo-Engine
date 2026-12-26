@@ -20,6 +20,8 @@ import { Socks5Server } from './network/socks5Server';
 import { HttpProxyServer } from './network/httpProxyServer';
 import { BridgeServer } from './network/bridgeServer';
 import { pingAllAdapters } from './network/pinger';
+import { OsStatsMonitor } from './network/osStats';
+import { runNetworkDiagnostics } from './network/diagnostics';
 import { applyWcmFix } from './fixes/wcmFix';
 import { fixUsbTetherMetrics, revertUsbTetherMetrics } from './fixes/metricFix';
 import { detectKillerSuite } from './fixes/killerDetect';
@@ -40,6 +42,7 @@ import type {
   AutoTurboConfig,
   LanGatewayConfig,
   TetherAssistantState,
+  DiagnosticReport,
 } from '../shared/types';
 import { IPC } from '../shared/types';
 
@@ -83,16 +86,20 @@ export class NetFloEngine extends EventEmitter {
   private wintun: WintunAdapter | null = null;
   private mainWindow: BrowserWindow | null = null;
   private quotaManager: QuotaManager;
+  private osStats: OsStatsMonitor;
+  private pingCache = new Map<number, number>();
 
   private state: NetFloState;
   private adapterPollTimer: NodeJS.Timeout | null = null;
   private statsPushTimer: NodeJS.Timeout | null = null;
   private pingTimer: NodeJS.Timeout | null = null;
+  private telemetryActive = false;
 
   constructor() {
     super();
     this.quotaManager = new QuotaManager();
     this.pool = new ConnectionPool();
+    this.osStats = new OsStatsMonitor();
     this.socksServer = new Socks5Server(this.pool, SOCKS5_PORT, '127.0.0.1', true);
     this.httpProxyServer = new HttpProxyServer(this.pool, HTTP_PROXY_PORT, '127.0.0.1', true);
     this.bridgeServer = new BridgeServer(this, BRIDGE_PORT);
@@ -238,19 +245,41 @@ export class NetFloEngine extends EventEmitter {
       this.log(`[Engine] WCM fix failed: ${wcmResult.error}`);
     }
 
-    // 2. Discover adapters
-    this.refreshAdapters();
-
-    // 4. Detect Killer suite
+    // 2. Detect Killer suite before refreshing adapter flags
     const killer = detectKillerSuite();
     this.state.killerWarning = killer.detected;
     this.state.killerServices = killer.services;
+
+    // 3. Discover adapters (with real link speeds, MTU, and killerDetected flag)
+    this.refreshAdapters();
+
     if (killer.detected) {
       this.log(`[Engine] Killer suite detected: ${killer.services.join(', ')}`);
       this.log(`[Engine] ${killer.recommendation}`);
     }
 
+    this.pushStats();
     this.pushState();
+  }
+
+  /** Start lightweight OS NIC telemetry so graphs and speeds update even while idle */
+  startTelemetry(): void {
+    this.telemetryActive = true;
+    if (!this.statsPushTimer) {
+      this.statsPushTimer = setInterval(() => this.pushStats(), this.getStatsPushInterval());
+    }
+    if (!this.adapterPollTimer) {
+      this.adapterPollTimer = setInterval(() => this.pollAdapters(), this.getAdapterPollInterval());
+    }
+    this.pushStats();
+  }
+
+  /** Stop background telemetry timers cleanly on app exit */
+  stopTelemetry(): void {
+    this.telemetryActive = false;
+    if (this.adapterPollTimer) { clearInterval(this.adapterPollTimer); this.adapterPollTimer = null; }
+    if (this.statsPushTimer)   { clearInterval(this.statsPushTimer);   this.statsPushTimer = null; }
+    if (this.pingTimer)        { clearInterval(this.pingTimer);        this.pingTimer = null; }
   }
 
   // ─── Lifecycle ────────────────────────────────────────────
@@ -282,25 +311,30 @@ export class NetFloEngine extends EventEmitter {
       await this.bridgeServer.start();
       this.log(`[Engine] Local Bridge API started on 127.0.0.1:${BRIDGE_PORT}`);
 
-      // Evaluate tether assistant
-      tetherAssistant.evaluateAdapters(this.state.adapters);
+      // Evaluate tether assistant — only override route metric to 9999 when System Proxy is active
+      // so non-proxy apps keep full 5G handset bandwidth when direct routing is used.
+      tetherAssistant.evaluateAdapters(this.state.adapters, { autoMetricFix: this.state.systemProxyActive });
       this.state.tetherAssistant = tetherAssistant.getState();
 
       // Start stats collection
       this.pool.startStatsCollection();
 
-      // Start periodic adapter polling
-      this.adapterPollTimer = setInterval(() => this.pollAdapters(), this.getAdapterPollInterval());
-
-      // Start stats push to renderer
-      this.statsPushTimer = setInterval(() => this.pushStats(), this.getStatsPushInterval());
+      // Ensure polling and stats timers are active
+      if (!this.adapterPollTimer) {
+        this.adapterPollTimer = setInterval(() => this.pollAdapters(), this.getAdapterPollInterval());
+      }
+      if (!this.statsPushTimer) {
+        this.statsPushTimer = setInterval(() => this.pushStats(), this.getStatsPushInterval());
+      }
 
       // Start ping measurements
+      if (this.pingTimer) clearInterval(this.pingTimer);
       this.pingTimer = setInterval(() => this.measurePings(), this.getPingInterval());
       this.measurePings(); // immediate first measurement
 
       this.state.status = 'running';
 
+      this.pushStats();
       this.pushState();
       this.log('[Engine] NetFlo running');
 
@@ -330,10 +364,12 @@ export class NetFloEngine extends EventEmitter {
       this.state.wintunActive = false;
     }
 
-    // Clear timers
-    if (this.adapterPollTimer) { clearInterval(this.adapterPollTimer); this.adapterPollTimer = null; }
-    if (this.statsPushTimer)   { clearInterval(this.statsPushTimer);   this.statsPushTimer = null; }
-    if (this.pingTimer)        { clearInterval(this.pingTimer);         this.pingTimer = null; }
+    // Clear ping timer; only clear poll/stats timers if always-on telemetry is inactive
+    if (this.pingTimer) { clearInterval(this.pingTimer); this.pingTimer = null; }
+    if (!this.telemetryActive) {
+      if (this.adapterPollTimer) { clearInterval(this.adapterPollTimer); this.adapterPollTimer = null; }
+      if (this.statsPushTimer)   { clearInterval(this.statsPushTimer);   this.statsPushTimer = null; }
+    }
 
     await this.socksServer.stop();
     await this.httpProxyServer.stop();
@@ -347,6 +383,7 @@ export class NetFloEngine extends EventEmitter {
     this.quotaManager.saveToDisk();
 
     this.state.status = 'stopped';
+    this.pushStats();
     this.pushState();
     this.log('[Engine] NetFlo stopped');
   }
@@ -378,11 +415,17 @@ export class NetFloEngine extends EventEmitter {
     if (this.state.status === 'running') {
       if (enabled) {
         enableSystemProxy(this.state.socksPort, this.state.lanGateway.httpPort);
+        tetherAssistant.evaluateAdapters(this.state.adapters, { autoMetricFix: true });
+        this.state.tetherAssistant = tetherAssistant.getState();
         this.log('[Engine] Windows system proxy enabled (HTTP/HTTPS and browser traffic routed to NetFlo)');
       } else {
         disableSystemProxy();
-        this.log('[Engine] Windows system proxy disabled');
+        revertUsbTetherMetrics(this.state.adapters);
+        tetherAssistant.evaluateAdapters(this.state.adapters, { autoMetricFix: false });
+        this.state.tetherAssistant = tetherAssistant.getState();
+        this.log('[Engine] Windows system proxy disabled and USB tether metrics restored to automatic');
       }
+      this.refreshAdapters();
     }
     this.pushState();
   }
@@ -457,15 +500,17 @@ export class NetFloEngine extends EventEmitter {
   }
 
   private restartTimers(): void {
-    if (this.state.status !== 'running') return;
+    if (this.adapterPollTimer) { clearInterval(this.adapterPollTimer); this.adapterPollTimer = null; }
+    if (this.statsPushTimer)   { clearInterval(this.statsPushTimer);   this.statsPushTimer = null; }
+    if (this.pingTimer)        { clearInterval(this.pingTimer);        this.pingTimer = null; }
 
-    if (this.adapterPollTimer) clearInterval(this.adapterPollTimer);
-    if (this.statsPushTimer)   clearInterval(this.statsPushTimer);
-    if (this.pingTimer)        clearInterval(this.pingTimer);
-
-    this.adapterPollTimer = setInterval(() => this.pollAdapters(), this.getAdapterPollInterval());
-    this.statsPushTimer   = setInterval(() => this.pushStats(), this.getStatsPushInterval());
-    this.pingTimer        = setInterval(() => this.measurePings(), this.getPingInterval());
+    if (this.telemetryActive || this.state.status === 'running') {
+      this.adapterPollTimer = setInterval(() => this.pollAdapters(), this.getAdapterPollInterval());
+      this.statsPushTimer   = setInterval(() => this.pushStats(), this.getStatsPushInterval());
+    }
+    if (this.state.status === 'running') {
+      this.pingTimer = setInterval(() => this.measurePings(), this.getPingInterval());
+    }
   }
 
   setQuota(
@@ -560,35 +605,71 @@ export class NetFloEngine extends EventEmitter {
       applyWcmFix();
     }
     this.state.tetherAssistant = tetherAssistant.getState();
+    this.refreshAdapters();
     this.pushState();
     return this.state.tetherAssistant;
+  }
+
+  /** Run real-world per-adapter speed & bottleneck diagnostics */
+  async runDiagnostics(): Promise<DiagnosticReport> {
+    this.refreshAdapters();
+    this.log('[Diagnostics] Running per-adapter speed and bottleneck checks...');
+    const report = await runNetworkDiagnostics({
+      adapters: this.state.adapters,
+      systemProxyActive: this.state.systemProxyActive,
+      engineRunning: this.state.status === 'running',
+      mode: this.state.mode,
+      killerActive: this.state.killerWarning,
+      killerServices: this.state.killerServices,
+      autoTurboEnabled: this.state.autoTurbo.enabled,
+      autoTurboActive: this.state.autoTurbo.active,
+    });
+    for (const r of report.adapters) {
+      const speedText = r.downloadMbps !== null ? `${r.downloadMbps} Mbps` : `error (${r.error ?? 'failed'})`;
+      this.log(`[Diagnostics] ${r.name}: ${speedText}, ping ${r.pingMs}ms, link ${r.linkSpeedMbps} Mbps, metric ${r.metric ?? 'auto'}`);
+      if (r.pingMs > 0 && r.pingMs < 999) {
+        this.pingCache.set(r.ifIndex, r.pingMs);
+        this.pool.updatePing(r.ifIndex, r.pingMs);
+      }
+    }
+    for (const f of report.findings) {
+      this.log(`[Diagnostics] Finding: ${f}`);
+    }
+    this.pushStats();
+    return report;
   }
 
   // ─── Polling ──────────────────────────────────────────────
 
   private refreshAdapters(): void {
     const fresh = getAdapters();
-    // Preserve includedInBonding state from previous poll
+    // Preserve includedInBonding state from previous poll and apply live killerDetected flag
     for (const adapter of fresh) {
       const prev = this.state.adapters.find(a => a.ifIndex === adapter.ifIndex);
       if (prev) adapter.includedInBonding = prev.includedInBonding;
+      const desc = (adapter.description || '').toLowerCase();
+      adapter.killerDetected =
+        this.state.killerWarning &&
+        (desc.includes('killer') || adapter.type === 'wifi' || adapter.type === 'ethernet');
     }
     this.state.adapters = fresh;
   }
 
   private pollAdapters(): void {
-    const prev = this.state.adapters.map(a => `${a.ifIndex}:${a.status}`).join(',');
+    const prev = this.state.adapters.map(a => `${a.ifIndex}:${a.status}:${a.metric ?? ''}`).join(',');
     this.refreshAdapters();
-    const curr = this.state.adapters.map(a => `${a.ifIndex}:${a.status}`).join(',');
+    const curr = this.state.adapters.map(a => `${a.ifIndex}:${a.status}:${a.metric ?? ''}`).join(',');
 
-    // Tether assistant inspection
-    tetherAssistant.evaluateAdapters(this.state.adapters);
+    // Only auto-apply metric=9999 when System Proxy is active and engine is running
+    const shouldAutoMetric = this.state.status === 'running' && this.state.systemProxyActive;
+    tetherAssistant.evaluateAdapters(this.state.adapters, { autoMetricFix: shouldAutoMetric });
     this.state.tetherAssistant = tetherAssistant.getState();
     this.state.lanGateway.localIp = getPrimaryLocalIp(this.state.adapters);
 
     if (prev !== curr) {
-      // Adapter list changed — reapply fixes and update pool
-      fixUsbTetherMetrics(this.state.adapters);
+      if (shouldAutoMetric) {
+        fixUsbTetherMetrics(this.state.adapters);
+      }
       this.pool.updateAdapters(this.state.adapters);
       this.socksServer.updateAdapters(this.state.adapters, this.state.mode);
       this.httpProxyServer.updateAdapters(this.state.adapters, this.state.mode);
@@ -603,6 +684,7 @@ export class NetFloEngine extends EventEmitter {
     const pingMap = new Map<number, number>();
     for (const [ifIndex, ms] of pings) {
       this.pool.updatePing(ifIndex, ms);
+      this.pingCache.set(ifIndex, ms);
       pingMap.set(ifIndex, ms);
     }
     this.socksServer.updatePings(pingMap);
@@ -630,13 +712,78 @@ export class NetFloEngine extends EventEmitter {
   }
 
   private pushStats(): void {
-    this.state.stats = this.pool.getStats();
+    // 1. Sample both proxy-bonded stats and native OS NIC counters
+    const proxyStatsList = this.pool.getStats();
+    const proxyByIndex = new Map<number, AdapterStats>();
+    for (const ps of proxyStatsList) {
+      proxyByIndex.set(ps.ifIndex, ps);
+    }
+
+    const osSamples = this.osStats.sample(this.state.adapters);
+
+    // 2. Build merged stats covering all connected adapters (even when idle or proxy-bypassed)
+    const merged: AdapterStats[] = [];
+    const capacityMap = new Map<number, number>();
+
+    for (const adapter of this.state.adapters) {
+      if (adapter.status !== 'connected' && !proxyByIndex.has(adapter.ifIndex)) continue;
+
+      const ps = proxyByIndex.get(adapter.ifIndex);
+      const osSample = osSamples.get(adapter.ifIndex);
+
+      // Keep adapter link speed and MTU fresh from zero-cost GetIfEntry2 read
+      if (osSample) {
+        adapter.speedMbps = osSample.info.speedMbps;
+        adapter.rxSpeedMbps = osSample.info.rxSpeedMbps;
+        adapter.txSpeedMbps = osSample.info.txSpeedMbps;
+        adapter.mtu = osSample.info.mtu;
+      }
+
+      const rxBps = ps?.rxBps ?? 0;
+      const txBps = ps?.txBps ?? 0;
+      const osRxBps = osSample?.rxBps ?? 0;
+      const osTxBps = osSample?.txBps ?? 0;
+      const directBypassRxBps = Math.max(0, osRxBps - rxBps);
+      const directBypassTxBps = Math.max(0, osTxBps - txBps);
+      const peakRxBps = Math.max(ps?.peakRxBps ?? 0, osRxBps);
+
+      if (peakRxBps > 0) {
+        capacityMap.set(adapter.ifIndex, peakRxBps);
+      }
+
+      merged.push({
+        ifIndex: adapter.ifIndex,
+        name: adapter.name,
+        txBytes: ps?.txBytes ?? 0,
+        rxBytes: ps?.rxBytes ?? 0,
+        txBps,
+        rxBps,
+        osTxBps,
+        osRxBps,
+        osSessionTxBytes: osSample?.sessionTxBytes ?? 0,
+        osSessionRxBytes: osSample?.sessionRxBytes ?? 0,
+        directBypassRxBps,
+        directBypassTxBps,
+        peakRxBps,
+        inErrors: osSample?.inErrors ?? 0,
+        outErrors: osSample?.outErrors ?? 0,
+        inDiscards: osSample?.inDiscards ?? 0,
+        outDiscards: osSample?.outDiscards ?? 0,
+        pingMs: ps?.pingMs || this.pingCache.get(adapter.ifIndex) || 0,
+        activeConnections: ps?.activeConnections ?? 0,
+      });
+    }
+
+    this.state.stats = merged;
+    this.socksServer.updateCapacities(capacityMap);
+    this.httpProxyServer.updateCapacities(capacityMap);
+
     this.state.bridge.connectedClients = this.bridgeServer.getClientCount();
     this.state.lanGateway.activeClients =
       this.socksServer.getActiveClientCount() + this.httpProxyServer.getActiveClientCount();
 
-    // Evaluate Auto-Turbo Congestion Assist
-    if (this.state.autoTurbo.enabled) {
+    // Evaluate Auto-Turbo Congestion Assist using combined real demand (max of proxy & OS)
+    if (this.state.autoTurbo.enabled && this.state.status === 'running') {
       let secondaryIndex = this.state.autoTurbo.secondaryAdapterIndex;
       const connected = this.state.adapters.filter(
         a => a.status === 'connected' && a.includedInBonding && a.ipv4
@@ -652,10 +799,13 @@ export class NetFloEngine extends EventEmitter {
       }
 
       if (secondaryIndex !== null) {
-        let totalBps = 0;
+        let proxyTotalBps = 0;
+        let osTotalBps = 0;
         for (const s of this.state.stats) {
-          totalBps += (s.rxBps + s.txBps);
+          proxyTotalBps += (s.rxBps + s.txBps);
+          osTotalBps += ((s.osRxBps ?? 0) + (s.osTxBps ?? 0));
         }
+        const totalBps = Math.max(proxyTotalBps, osTotalBps);
         const primaryStat = this.state.stats.find(s => s.ifIndex !== secondaryIndex);
         const primaryPing = primaryStat?.pingMs ?? 0;
 

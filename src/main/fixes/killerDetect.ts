@@ -18,7 +18,7 @@
  * User's system has: KillerNetworkService, IntelNetworkHelperService
  */
 
-import { execSync } from 'child_process';
+import { execFileSync } from 'child_process';
 
 export interface KillerStatus {
   detected: boolean;
@@ -27,30 +27,34 @@ export interface KillerStatus {
 }
 
 const KILLER_SERVICES = [
+  'Killer Network Service',
   'KillerNetworkService',
+  'Killer Control Center',
   'KillerControlCenter',
+  'Intel Network Helper Service',
   'IntelNetworkHelperService',
+  'Killer Analytics Service',
   'KillerAnalyticsService',
+  'Killer Provider Data Helper Service',
   'DoubleAgent',
-];
-
-const KILLER_PROCESSES = [
-  'KillerControlCenter.exe',
-  'IntelNetworkAdapterDiagnostics.exe',
 ];
 
 export function detectKillerSuite(): KillerStatus {
   const foundServices: string[] = [];
 
   try {
-    const out = execSync('sc query type= all state= running', {
+    // `sc query` defaults to active/running services; `state= running` is invalid syntax
+    // (error 87) and caused Killer detection to silently fail on Windows.
+    const out = execFileSync('sc', ['query', 'type=', 'service'], {
       encoding: 'utf8',
       timeout: 8000,
       stdio: ['ignore', 'pipe', 'ignore'],
+      windowsHide: true,
     });
 
+    const outLower = out.toLowerCase();
     for (const svc of KILLER_SERVICES) {
-      if (out.includes(svc)) {
+      if (outLower.includes(svc.toLowerCase()) && !foundServices.includes(svc)) {
         foundServices.push(svc);
       }
     }

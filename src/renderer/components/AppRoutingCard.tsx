@@ -181,6 +181,7 @@ export function AppRoutingCard({
                 className="w-full bg-zinc-900 border border-white/[0.1] rounded px-2.5 py-1 text-xs text-zinc-200 font-mono focus:outline-none focus:border-indigo-400 shadow-sm"
               >
                 <optgroup label="Dispatch Algorithm Override">
+                  <option value="weighted">Force Weighted Capacity</option>
                   <option value="round-robin">Force Round-Robin</option>
                   <option value="gaming">Force Gaming (Lowest Ping)</option>
                   <option value="failover">Force Failover Shield</option>

@@ -15,6 +15,7 @@ interface AdapterListProps {
   stats: AdapterStats[];
   onToggle: (ifIndex: number, included: boolean) => void;
   disabled: boolean;
+  systemProxyActive?: boolean;
 }
 
 function getAdapterIconMeta(type: AdapterType) {
@@ -48,13 +49,20 @@ function getAdapterIconMeta(type: AdapterType) {
 }
 
 function formatBytes(bps: number): string {
-  if (bps === 0) return '0 B/s';
+  if (!Number.isFinite(bps) || bps <= 0) return '0 B/s';
   if (bps < 1024) return `${bps.toFixed(0)} B/s`;
   if (bps < 1024 * 1024) return `${(bps / 1024).toFixed(1)} KB/s`;
   return `${(bps / (1024 * 1024)).toFixed(1)} MB/s`;
 }
 
-export function AdapterList({ adapters, stats, onToggle, disabled }: AdapterListProps) {
+function formatTotalBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 MB';
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+export function AdapterList({ adapters, stats, onToggle, disabled, systemProxyActive = false }: AdapterListProps) {
   if (adapters.length === 0) {
     return (
       <div className="glass-panel py-10 text-center text-xs text-zinc-500 font-mono">
@@ -63,12 +71,14 @@ export function AdapterList({ adapters, stats, onToggle, disabled }: AdapterList
     );
   }
 
-  // Calculate highest link throughput for proportional micro-meter scaling
+  // Calculate highest live link throughput for proportional micro-meter scaling
   let maxRx = 1024 * 1024;
   let maxTx = 1024 * 1024;
   for (const s of stats) {
-    if (s.rxBps > maxRx) maxRx = s.rxBps;
-    if (s.txBps > maxTx) maxTx = s.txBps;
+    const effRx = Math.max(s.osRxBps ?? 0, s.rxBps);
+    const effTx = Math.max(s.osTxBps ?? 0, s.txBps);
+    if (effRx > maxRx) maxRx = effRx;
+    if (effTx > maxTx) maxTx = effTx;
   }
 
   return (
@@ -77,7 +87,7 @@ export function AdapterList({ adapters, stats, onToggle, disabled }: AdapterList
       <div className="grid grid-cols-12 px-4 py-2.5 text-[10px] font-semibold text-zinc-400 uppercase tracking-wider border-b border-white/[0.06] bg-white/[0.015]">
         <div className="col-span-5">Interface & Address</div>
         <div className="col-span-2 text-center">Status</div>
-        <div className="col-span-3 text-right">Throughput (Down / Up)</div>
+        <div className="col-span-3 text-right">Live Rate (Down / Up)</div>
         <div className="col-span-1 text-right">Ping</div>
         <div className="col-span-1 text-right">Bond</div>
       </div>
@@ -88,13 +98,17 @@ export function AdapterList({ adapters, stats, onToggle, disabled }: AdapterList
           const adapterStats = stats.find(s => s.ifIndex === adapter.ifIndex);
           const isConnected = adapter.status === 'connected';
           const isIncluded = adapter.includedInBonding;
-          const rxBps = adapterStats?.rxBps ?? 0;
-          const txBps = adapterStats?.txBps ?? 0;
+          const proxyRxBps = adapterStats?.rxBps ?? 0;
+          const proxyTxBps = adapterStats?.txBps ?? 0;
+          const osRxBps = adapterStats?.osRxBps ?? proxyRxBps;
+          const osTxBps = adapterStats?.osTxBps ?? proxyTxBps;
+          const sessionRx = adapterStats?.osSessionRxBytes ?? adapterStats?.rxBytes ?? 0;
           const pingMs = adapterStats?.pingMs ?? 0;
           const iconMeta = getAdapterIconMeta(adapter.type);
 
-          const rxPercent = Math.min(100, Math.round((rxBps / maxRx) * 100));
-          const txPercent = Math.min(100, Math.round((txBps / maxTx) * 100));
+          const rxPercent = Math.min(100, Math.round((osRxBps / maxRx) * 100));
+          const txPercent = Math.min(100, Math.round((osTxBps / maxTx) * 100));
+          const metricWarning = adapter.type === 'usb-tether' && adapter.metric === 9999 && !systemProxyActive;
 
           return (
             <div
@@ -112,31 +126,50 @@ export function AdapterList({ adapters, stats, onToggle, disabled }: AdapterList
                 </div>
 
                 <div className="min-w-0">
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-1.5 flex-wrap">
                     <span className="text-xs font-semibold text-zinc-100 truncate">
                       {adapter.name}
                     </span>
                     {adapter.killerDetected && (
-                      <span className="badge-yellow text-[9px] py-0 px-1">
+                      <span className="badge-yellow text-[9px] py-0 px-1" title="Intel Killer prioritization can override adapter binding">
                         Killer
                       </span>
                     )}
                     {adapter.metric === 9999 && (
-                      <span className="badge-gray text-[9px] py-0 px-1 font-mono">
+                      <span
+                        className={`${metricWarning ? 'badge-red' : 'badge-gray'} text-[9px] py-0 px-1 font-mono`}
+                        title={
+                          metricWarning
+                            ? 'Metric 9999 while System Proxy is OFF forces direct Windows traffic onto Wi-Fi instead of this 5G tether'
+                            : 'Metric 9999 keeps Wi-Fi default while NetFlo routes bonded proxy traffic'
+                        }
+                      >
                         Metric 9999
                       </span>
                     )}
                   </div>
-                  <div className="text-[11px] font-mono text-zinc-400 flex items-center gap-2 mt-0.5">
+                  <div className="text-[11px] font-mono text-zinc-400 flex items-center gap-1.5 mt-0.5 flex-wrap">
                     <span className="text-zinc-300">{adapter.ipv4 ?? 'No IPv4'}</span>
                     <span className="text-zinc-600">·</span>
                     <span className="capitalize text-zinc-500">{adapter.type.replace('-', ' ')}</span>
+                    {isConnected && adapter.speedMbps > 0 && (
+                      <>
+                        <span className="text-zinc-600">·</span>
+                        <span className="text-zinc-400">{adapter.speedMbps} Mbps link</span>
+                      </>
+                    )}
+                    {isConnected && adapter.mtu && adapter.mtu > 0 && (
+                      <>
+                        <span className="text-zinc-600">·</span>
+                        <span className="text-zinc-500">MTU {adapter.mtu}</span>
+                      </>
+                    )}
                   </div>
                 </div>
               </div>
 
               {/* Col 2: Status */}
-              <div className="col-span-2 flex items-center justify-center">
+              <div className="col-span-2 flex flex-col items-center justify-center gap-1">
                 <span className={isConnected ? (isIncluded ? 'badge-green' : 'badge-yellow') : 'badge-gray'}>
                   <span
                     className={`w-1.5 h-1.5 rounded-full mr-1.5 ${
@@ -149,11 +182,16 @@ export function AdapterList({ adapters, stats, onToggle, disabled }: AdapterList
                   />
                   {isConnected ? (isIncluded ? 'Bonded' : 'Standby') : 'Offline'}
                 </span>
+                {isConnected && sessionRx > 0 && (
+                  <span className="text-[9px] font-mono text-zinc-500">
+                    {formatTotalBytes(sessionRx)} rx
+                  </span>
+                )}
               </div>
 
               {/* Col 3: Throughput with proportional visual meters */}
               <div className="col-span-3 text-right font-mono text-xs pr-1">
-                {isConnected && adapterStats ? (
+                {isConnected ? (
                   <div className="flex flex-col items-end gap-1">
                     <div className="flex items-center gap-2">
                       <div className="w-16 h-1 bg-zinc-800 rounded-full overflow-hidden flex justify-end">
@@ -162,9 +200,9 @@ export function AdapterList({ adapters, stats, onToggle, disabled }: AdapterList
                           style={{ width: `${rxPercent}%` }}
                         />
                       </div>
-                      <span className="text-emerald-400 font-medium flex items-center gap-0.5">
+                      <span className="text-emerald-400 font-medium flex items-center gap-0.5 min-w-[68px] justify-end">
                         <IconArrowDown size={10} />
-                        {formatBytes(rxBps)}
+                        {formatBytes(osRxBps)}
                       </span>
                     </div>
 
@@ -175,11 +213,17 @@ export function AdapterList({ adapters, stats, onToggle, disabled }: AdapterList
                           style={{ width: `${txPercent}%` }}
                         />
                       </div>
-                      <span className="text-sky-400 flex items-center gap-0.5">
+                      <span className="text-sky-400 flex items-center gap-0.5 min-w-[68px] justify-end">
                         <IconArrowUp size={9} />
-                        {formatBytes(txBps)}
+                        {formatBytes(osTxBps)}
                       </span>
                     </div>
+
+                    {(proxyRxBps > 0 || proxyTxBps > 0) && (
+                      <div className="text-[9px] text-indigo-300/80">
+                        Proxy {formatBytes(proxyRxBps)} / {formatBytes(proxyTxBps)}
+                      </div>
+                    )}
                   </div>
                 ) : (
                   <span className="text-zinc-600 font-mono">—</span>
@@ -188,19 +232,19 @@ export function AdapterList({ adapters, stats, onToggle, disabled }: AdapterList
 
               {/* Col 4: Latency */}
               <div className="col-span-1 text-right font-mono text-xs">
-                {isConnected && adapterStats && pingMs > 0 && pingMs < 999 ? (
+                {isConnected && pingMs > 0 && pingMs < 999 ? (
                   <span
                     className={`inline-flex items-center gap-1 ${
-                      pingMs > 150
-                        ? 'text-amber-400'
-                        : pingMs > 250
+                      pingMs > 250
                         ? 'text-rose-400'
+                        : pingMs > 150
+                        ? 'text-amber-400'
                         : 'text-zinc-300'
                     }`}
                   >
                     <span
                       className={`w-1 h-1 rounded-full ${
-                        pingMs > 150 ? 'bg-amber-400' : 'bg-emerald-400'
+                        pingMs > 250 ? 'bg-rose-400' : pingMs > 150 ? 'bg-amber-400' : 'bg-emerald-400'
                       }`}
                     />
                     {pingMs}ms

@@ -193,8 +193,17 @@ export class QuotaManager extends EventEmitter {
     }
   }
 
+  private cachedDateStr = '';
+  private cachedDateExpiresAt = 0;
+
   private getTodayDateString(): string {
-    return new Date().toISOString().slice(0, 10);
+    const now = Date.now();
+    if (this.cachedDateStr && now < this.cachedDateExpiresAt) {
+      return this.cachedDateStr;
+    }
+    this.cachedDateStr = new Date(now).toISOString().slice(0, 10);
+    this.cachedDateExpiresAt = now + 30_000;
+    return this.cachedDateStr;
   }
 
   private loadFromDisk(): void {

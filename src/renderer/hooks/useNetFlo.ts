@@ -5,8 +5,13 @@
  * and exposes all engine control actions to the UI.
  */
 
-import { useState, useEffect, useCallback, useRef } from 'react';
-import type { NetFloState, AdapterStats, DispatchMode } from '../../shared/types';
+import { useState, useEffect, useCallback } from 'react';
+import type { NetFloState, AdapterStats, DispatchMode, DiagnosticReport } from '../../shared/types';
+
+export interface ChartDataPoint {
+  t: number;
+  [seriesKey: string]: number;
+}
 
 // window.netflo is typed here — injected by preload.ts
 declare global {
@@ -40,6 +45,7 @@ declare global {
       setAutoTurbo: (config: any) => Promise<NetFloState>;
       setLanGateway: (config: any) => Promise<NetFloState>;
       optimizeTether: () => Promise<NetFloState>;
+      runDiagnostics: () => Promise<DiagnosticReport>;
       onStateUpdate: (cb: (state: NetFloState) => void) => () => void;
       onStatsUpdate: (cb: (stats: AdapterStats[]) => void) => () => void;
       onLog: (cb: (msg: string) => void) => () => void;
@@ -48,12 +54,34 @@ declare global {
 }
 
 const MAX_LOG_LINES = 200;
+const MAX_HISTORY_POINTS = 60;
 
 export function useNetFlo() {
   const [state, setState] = useState<NetFloState | null>(null);
   const [stats, setStats] = useState<AdapterStats[]>([]);
+  const [chartHistory, setChartHistory] = useState<ChartDataPoint[]>([]);
   const [logs, setLogs] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
+  const [diagnostics, setDiagnostics] = useState<DiagnosticReport | null>(null);
+  const [diagnosticsRunning, setDiagnosticsRunning] = useState(false);
+
+  const appendStatsPoint = useCallback((nextStats: AdapterStats[]) => {
+    setStats(nextStats);
+    if (nextStats.length === 0) return;
+
+    const point: ChartDataPoint = { t: Date.now() };
+    for (const s of nextStats) {
+      point[`rx_${s.ifIndex}`] = s.rxBps;
+      point[`tx_${s.ifIndex}`] = s.txBps;
+      point[`os_rx_${s.ifIndex}`] = s.osRxBps ?? s.rxBps;
+      point[`os_tx_${s.ifIndex}`] = s.osTxBps ?? s.txBps;
+    }
+
+    setChartHistory(prev => {
+      const next = [...prev, point];
+      return next.length > MAX_HISTORY_POINTS ? next.slice(next.length - MAX_HISTORY_POINTS) : next;
+    });
+  }, []);
 
   // ── Bootstrap ───────────────────────────────────────────────
   useEffect(() => {
@@ -62,17 +90,22 @@ export function useNetFlo() {
       return;
     }
     window.netflo.getState()
-      .then(setState)
+      .then(s => {
+        setState(s);
+        if (s.stats && s.stats.length > 0) {
+          appendStatsPoint(s.stats);
+        }
+      })
       .catch((err) => console.error('Failed to get initial state:', err));
 
     const offState = window.netflo.onStateUpdate(setState);
-    const offStats = window.netflo.onStatsUpdate(setStats);
+    const offStats = window.netflo.onStatsUpdate(appendStatsPoint);
     const offLog   = window.netflo.onLog(msg => {
       setLogs(prev => [...prev.slice(-(MAX_LOG_LINES - 1)), msg]);
     });
 
     return () => { offState(); offStats(); offLog(); };
-  }, []);
+  }, [appendStatsPoint]);
 
   // ── Actions ─────────────────────────────────────────────────
   const start = useCallback(async () => {
@@ -170,11 +203,25 @@ export function useNetFlo() {
     setState(await window.netflo.optimizeTether());
   }, []);
 
+  const runDiagnostics = useCallback(async () => {
+    setDiagnosticsRunning(true);
+    try {
+      const report = await window.netflo.runDiagnostics();
+      setDiagnostics(report);
+      return report;
+    } finally {
+      setDiagnosticsRunning(false);
+    }
+  }, []);
+
   return {
     state,
     stats,
+    chartHistory,
     logs,
     loading,
+    diagnostics,
+    diagnosticsRunning,
     start,
     stop,
     setMode,
@@ -193,6 +240,7 @@ export function useNetFlo() {
     setAutoTurbo,
     setLanGateway,
     optimizeTether,
+    runDiagnostics,
     isRunning: state?.status === 'running',
     isStopped: state?.status === 'stopped',
   };

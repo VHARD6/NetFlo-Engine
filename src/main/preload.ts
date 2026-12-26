@@ -29,6 +29,7 @@ const IPC = {
   SET_AUTO_TURBO: 'netflo:set-auto-turbo',
   SET_LAN_GATEWAY: 'netflo:set-lan-gateway',
   OPTIMIZE_TETHER: 'netflo:optimize-tether',
+  RUN_DIAGNOSTICS: 'netflo:run-diagnostics',
 } as const;
 
 // ─── Expose safe IPC API to renderer ─────────────────────────
@@ -72,6 +73,7 @@ contextBridge.exposeInMainWorld('netflo', {
   setAutoTurbo: (config: unknown) => ipcRenderer.invoke(IPC.SET_AUTO_TURBO, config),
   setLanGateway: (config: unknown) => ipcRenderer.invoke(IPC.SET_LAN_GATEWAY, config),
   optimizeTether: () => ipcRenderer.invoke(IPC.OPTIMIZE_TETHER),
+  runDiagnostics: () => ipcRenderer.invoke(IPC.RUN_DIAGNOSTICS),
 
 
   // ── Event listeners ───────────────────────────────────────
