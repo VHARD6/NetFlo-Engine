@@ -106,15 +106,37 @@ export interface DiagnosticReport {
   killerServices: string[];
   autoTurboActive: boolean;
   adapters: AdapterDiagnosticResult[];
+  combinedDownloadMbps?: number | null;
+  combinedGainPercent?: number | null;
+  shareSummary?: string;
   findings: string[];
+}
+
+export type UiMode = 'simple' | 'advanced';
+
+export interface ActiveFlowEntry {
+  key: string;
+  host: string;
+  processName?: string;
+  adapterName: string;
+  count: number;
+  lastSeen: number;
+}
+
+export interface AppNotice {
+  id: number;
+  level: 'info' | 'warning' | 'success';
+  message: string;
+  timestamp: number;
 }
 
 export interface AdapterQuota {
   ifIndex: number;
   adapterName: string;
   dailyCapBytes: number | null; // e.g. 1024 * 1024 * 1024 (1 GB), null = unlimited
-  usedTodayBytes: number;       // total rxBytes + txBytes counted today
-  lastResetDate: string;        // YYYY-MM-DD
+  usedTodayBytes: number;       // total rxBytes + txBytes counted in current period
+  lastResetDate: string;        // YYYY-MM-DD (daily) or YYYY-MM (monthly)
+  planPeriod?: 'daily' | 'monthly';
   actionOnExceed: 'disconnect' | 'notify-only';
   warningThresholdPercent: number; // default 80
   warningTriggered: boolean;
@@ -189,6 +211,20 @@ export interface NetFloState {
   tetherAssistant: TetherAssistantState;
   /** Local IPC Bridge to Download Manager */
   bridge: BridgeState;
+  /** Simple vs Advanced UI mode */
+  uiMode: UiMode;
+  /** Whether first-run onboarding guide has been dismissed */
+  onboardingDismissed: boolean;
+  /** Whether always-on-top mini floating speed pill is shown */
+  miniPillEnabled: boolean;
+  /** Active recent proxied app flows */
+  activeFlows: ActiveFlowEntry[];
+  /** Last network-defaults restore timestamp */
+  lastRestoreTimestamp?: number;
+  /** Recent user-facing status notice (e.g. Wi-Fi failover) */
+  notice?: AppNotice;
+  /** IfIndices currently failing reachability checks */
+  unhealthyAdapters: number[];
 }
 
 export interface AppRule {
@@ -245,6 +281,10 @@ export const IPC = {
   SET_LAN_GATEWAY: 'netflo:set-lan-gateway',
   OPTIMIZE_TETHER: 'netflo:optimize-tether',
   RUN_DIAGNOSTICS: 'netflo:run-diagnostics',
+  SET_UI_MODE: 'netflo:set-ui-mode',
+  SET_ONBOARDING_DISMISSED: 'netflo:set-onboarding-dismissed',
+  SET_MINI_PILL: 'netflo:set-mini-pill',
+  RESTORE_DEFAULTS: 'netflo:restore-defaults',
 } as const;
 
 

@@ -85,6 +85,20 @@ export function chooseAdapter(
     throw new Error('[Dispatcher] No active adapters available for bonding');
   }
 
+  // Anti-Disconnect Health Filtering:
+  // If an adapter is failing internet reachability checks (ping >= 999ms),
+  // automatically steer traffic away to healthy adapters so users never hit
+  // "connected but no internet" stalls on flaky Wi-Fi routers.
+  if (active.length > 1 && options?.adapterPings && options.adapterPings.size > 0) {
+    const healthy = active.filter(a => {
+      const p = options.adapterPings!.get(a.ifIndex);
+      return p === undefined || p < 999;
+    });
+    if (healthy.length > 0) {
+      active = healthy;
+    }
+  }
+
   // 1. Check Per-App Rule override
   if (flow.processName && options?.appRules) {
     const proc = flow.processName.toLowerCase();

@@ -204,16 +204,39 @@ export async function runNetworkDiagnostics(ctx: DiagnosticContext): Promise<Dia
   }
 
   const measured = results.filter(r => r.downloadMbps !== null && r.downloadMbps > 0);
+  let combinedDownloadMbps: number | null = null;
+  let combinedGainPercent: number | null = null;
+
   if (measured.length >= 2) {
+    // Run simultaneous parallel downloads across all working adapters to prove real combined throughput
+    const parallel = await Promise.all(
+      measured.map(r => measureAdapterDownloadMbps(r.ifIndex))
+    );
+    const sum = parallel.reduce((acc, p) => acc + (p.mbps ?? 0), 0);
+    if (sum > 0) {
+      combinedDownloadMbps = Number(sum.toFixed(1));
+      const bestSingle = Math.max(...measured.map(r => r.downloadMbps ?? 0));
+      if (bestSingle > 0) {
+        combinedGainPercent = Math.round(((combinedDownloadMbps - bestSingle) / bestSingle) * 100);
+      }
+    }
+
     const sorted = [...measured].sort((a, b) => (b.downloadMbps ?? 0) - (a.downloadMbps ?? 0));
     const fastest = sorted[0];
     const slowest = sorted[sorted.length - 1];
     if ((fastest.downloadMbps ?? 0) > (slowest.downloadMbps ?? 1) * 2 && ctx.mode === 'round-robin') {
       findings.push(
-        `${fastest.name} (${fastest.downloadMbps} Mbps) is >2x faster than ${slowest.name} (${slowest.downloadMbps} Mbps). Switch dispatch mode from Round-Robin (50/50 split) to Weighted Capacity so the faster link carries proportionally more flows.`
+        `${fastest.name} (${fastest.downloadMbps} Mbps) is >2x faster than ${slowest.name} (${slowest.downloadMbps} Mbps). Switch to Combine Speed (Smart / Weighted) so the faster link carries proportionally more flows.`
       );
     }
   }
+
+  const parts = results.map(r =>
+    r.downloadMbps !== null ? `${r.name}: ${r.downloadMbps} Mbps (${r.pingMs} ms)` : `${r.name}: Failed`
+  );
+  const shareSummary = combinedDownloadMbps !== null
+    ? `NetFlo Speed Test | ${parts.join(' | ')} | Combined Parallel: ${combinedDownloadMbps} Mbps${combinedGainPercent !== null && combinedGainPercent > 0 ? ` (+${combinedGainPercent}% vs fastest single link)` : ''}`
+    : `NetFlo Speed Test | ${parts.join(' | ')}`;
 
   if (findings.length === 0) {
     findings.push('No NetFlo-side throttling bottlenecks detected across active adapters.');
@@ -228,6 +251,9 @@ export async function runNetworkDiagnostics(ctx: DiagnosticContext): Promise<Dia
     killerServices: ctx.killerServices,
     autoTurboActive: ctx.autoTurboActive,
     adapters: results,
+    combinedDownloadMbps,
+    combinedGainPercent,
+    shareSummary,
     findings,
   };
 }

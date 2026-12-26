@@ -10,7 +10,8 @@ interface QuotaCardProps {
     adapterName: string,
     dailyCapBytes: number | null,
     actionOnExceed?: 'disconnect' | 'notify-only',
-    warningThresholdPercent?: number
+    warningThresholdPercent?: number,
+    planPeriod?: 'daily' | 'monthly'
   ) => void;
   onResetQuota: (ifIndex: number) => void;
   disabled: boolean;
@@ -23,12 +24,12 @@ function formatDataSize(bytes: number): string {
 }
 
 const PRESET_OPTIONS = [
-  { label: 'No Cap', bytes: null },
+  { label: 'Unlimited', bytes: null },
   { label: '500 MB', bytes: 500 * 1024 * 1024 },
   { label: '1 GB', bytes: 1024 * 1024 * 1024 },
-  { label: '2 GB', bytes: 2 * 1024 * 1024 * 1024 },
+  { label: '2 GB (5G)', bytes: 2 * 1024 * 1024 * 1024 },
   { label: '5 GB', bytes: 5 * 1024 * 1024 * 1024 },
-  { label: '10 GB', bytes: 10 * 1024 * 1024 * 1024 },
+  { label: '15 GB', bytes: 15 * 1024 * 1024 * 1024 },
 ];
 
 export function QuotaCard({
@@ -49,8 +50,10 @@ export function QuotaCard({
     ? quotas.find(q => q.ifIndex === currentAdapter.ifIndex)
     : undefined;
 
+  const period: 'daily' | 'monthly' = quota?.planPeriod ?? 'daily';
   const usedBytes = quota?.usedTodayBytes ?? 0;
   const capBytes = quota?.dailyCapBytes ?? null;
+  const remainingBytes = capBytes ? Math.max(0, capBytes - usedBytes) : null;
 
   const percentUsed =
     capBytes && capBytes > 0
@@ -73,13 +76,13 @@ export function QuotaCard({
           <div className="w-5 h-5 rounded-md bg-purple-500/10 border border-purple-500/25 flex items-center justify-center text-purple-400">
             <IconGauge size={11} />
           </div>
-          <span className="section-label">Metered Data Quota & Budget Guard</span>
+          <span className="section-label">Mobile Data Plan & Budget Guard</span>
         </div>
         {quota && isExceeded && (
-          <span className="badge-red text-[10px]">Quota Cap Exceeded</span>
+          <span className="badge-red text-[10px]">Plan Cap Reached</span>
         )}
         {quota && isWarning && !isExceeded && (
-          <span className="badge-yellow text-[10px]">80% Threshold Reached</span>
+          <span className="badge-yellow text-[10px]">80% Used</span>
         )}
       </div>
 
@@ -116,11 +119,13 @@ export function QuotaCard({
         <div className="border-t border-white/[0.06] pt-3.5 space-y-3">
           {/* Usage typography and progress line */}
           <div>
-            <div className="flex items-baseline justify-between mb-2">
+            <div className="flex items-baseline justify-between mb-2 flex-wrap gap-2">
               <div className="text-base font-mono font-semibold text-white">
                 {formatDataSize(usedBytes)}{' '}
                 <span className="text-xs font-normal text-zinc-400">
-                  {capBytes ? `of ${formatDataSize(capBytes)} daily limit` : '(No daily limit)'}
+                  {capBytes
+                    ? `of ${formatDataSize(capBytes)} ${period} plan (${formatDataSize(remainingBytes ?? 0)} left)`
+                    : `(No ${period} limit)`}
                 </span>
               </div>
               {capBytes && (
@@ -139,10 +144,33 @@ export function QuotaCard({
             </div>
           </div>
 
-          {/* Quick preset limits */}
+          {/* Plan period toggle + quick preset limits */}
           <div className="flex items-center justify-between gap-3 pt-1 flex-wrap">
             <div className="flex items-center gap-1.5 flex-wrap">
-              <span className="text-[11px] text-zinc-400 mr-1 font-mono">Daily Cap:</span>
+              <div className="inline-flex rounded border border-white/[0.08] bg-white/[0.02] p-0.5 mr-1 text-[10px] font-mono">
+                {(['daily', 'monthly'] as const).map(p => (
+                  <button
+                    key={p}
+                    type="button"
+                    disabled={disabled}
+                    onClick={() =>
+                      onSetQuota(
+                        currentAdapter.ifIndex,
+                        currentAdapter.name,
+                        capBytes,
+                        quota?.actionOnExceed ?? 'disconnect',
+                        80,
+                        p
+                      )
+                    }
+                    className={`px-2 py-0.5 rounded capitalize ${
+                      period === p ? 'bg-indigo-500/30 text-white' : 'text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    {p}
+                  </button>
+                ))}
+              </div>
               {PRESET_OPTIONS.map(opt => {
                 const isActive = (quota?.dailyCapBytes ?? null) === opt.bytes;
                 return (
@@ -156,7 +184,8 @@ export function QuotaCard({
                         currentAdapter.name,
                         opt.bytes,
                         'disconnect',
-                        80
+                        80,
+                        period
                       )
                     }
                     className={`
@@ -178,7 +207,7 @@ export function QuotaCard({
               disabled={disabled || usedBytes === 0}
               onClick={() => onResetQuota(currentAdapter.ifIndex)}
               className="text-[11px] text-zinc-400 hover:text-zinc-200 transition-colors flex items-center gap-1 cursor-pointer disabled:opacity-30 font-mono"
-              title="Reset today's usage accumulator"
+              title="Reset usage accumulator"
             >
               <IconRefresh size={11} />
               <span>Reset Counter</span>
@@ -187,7 +216,7 @@ export function QuotaCard({
         </div>
       ) : (
         <div className="text-xs text-zinc-500 py-4 font-mono">
-          Select an adapter above to configure daily data limits.
+          Select an adapter above to configure data limits.
         </div>
       )}
     </div>

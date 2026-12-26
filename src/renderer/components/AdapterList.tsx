@@ -16,6 +16,7 @@ interface AdapterListProps {
   onToggle: (ifIndex: number, included: boolean) => void;
   disabled: boolean;
   systemProxyActive?: boolean;
+  unhealthyAdapters?: number[];
 }
 
 function getAdapterIconMeta(type: AdapterType) {
@@ -62,7 +63,14 @@ function formatTotalBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
-export function AdapterList({ adapters, stats, onToggle, disabled, systemProxyActive = false }: AdapterListProps) {
+export function AdapterList({
+  adapters,
+  stats,
+  onToggle,
+  disabled,
+  systemProxyActive = false,
+  unhealthyAdapters = [],
+}: AdapterListProps) {
   if (adapters.length === 0) {
     return (
       <div className="glass-panel py-10 text-center text-xs text-zinc-500 font-mono">
@@ -98,6 +106,7 @@ export function AdapterList({ adapters, stats, onToggle, disabled, systemProxyAc
           const adapterStats = stats.find(s => s.ifIndex === adapter.ifIndex);
           const isConnected = adapter.status === 'connected';
           const isIncluded = adapter.includedInBonding;
+          const isUnhealthy = unhealthyAdapters.includes(adapter.ifIndex);
           const proxyRxBps = adapterStats?.rxBps ?? 0;
           const proxyTxBps = adapterStats?.txBps ?? 0;
           const osRxBps = adapterStats?.osRxBps ?? proxyRxBps;
@@ -170,17 +179,19 @@ export function AdapterList({ adapters, stats, onToggle, disabled, systemProxyAc
 
               {/* Col 2: Status */}
               <div className="col-span-2 flex flex-col items-center justify-center gap-1">
-                <span className={isConnected ? (isIncluded ? 'badge-green' : 'badge-yellow') : 'badge-gray'}>
+                <span className={isConnected ? (isUnhealthy ? 'badge-red' : isIncluded ? 'badge-green' : 'badge-yellow') : 'badge-gray'}>
                   <span
                     className={`w-1.5 h-1.5 rounded-full mr-1.5 ${
                       isConnected
-                        ? isIncluded
+                        ? isUnhealthy
+                          ? 'bg-rose-400'
+                          : isIncluded
                           ? 'bg-emerald-400 animate-pulse'
                           : 'bg-amber-400'
                         : 'bg-zinc-600'
                     }`}
                   />
-                  {isConnected ? (isIncluded ? 'Bonded' : 'Standby') : 'Offline'}
+                  {isConnected ? (isUnhealthy ? 'No Internet' : isIncluded ? 'Active' : 'Standby') : 'Offline'}
                 </span>
                 {isConnected && sessionRx > 0 && (
                   <span className="text-[9px] font-mono text-zinc-500">

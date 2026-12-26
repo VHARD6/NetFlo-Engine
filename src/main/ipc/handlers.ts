@@ -99,7 +99,8 @@ export function setupIpcHandlers(
       adapterName: unknown,
       dailyCapBytes: unknown,
       actionOnExceed?: unknown,
-      warningThresholdPercent?: unknown
+      warningThresholdPercent?: unknown,
+      planPeriod?: unknown
     ) => {
       if (!isPositiveInteger(ifIndex)) return engine.getState();
       const sanitizedName = sanitizeString(adapterName, 128);
@@ -115,8 +116,9 @@ export function setupIpcHandlers(
         typeof warningThresholdPercent === 'number' && Number.isFinite(warningThresholdPercent)
           ? Math.max(1, Math.min(100, Math.floor(warningThresholdPercent)))
           : 80;
+      const period: 'daily' | 'monthly' = planPeriod === 'monthly' ? 'monthly' : 'daily';
 
-      engine.setQuota(ifIndex, sanitizedName, cap, action, warning);
+      engine.setQuota(ifIndex, sanitizedName, cap, action, warning, period);
       return engine.getState();
     }
   );
@@ -285,5 +287,27 @@ export function setupIpcHandlers(
 
   ipcMain.handle(IPC.RUN_DIAGNOSTICS, async () => {
     return engine.runDiagnostics();
+  });
+
+  ipcMain.handle(IPC.SET_UI_MODE, (_event, uiMode: unknown) => {
+    if (uiMode === 'simple' || uiMode === 'advanced') {
+      engine.setUiMode(uiMode);
+    }
+    return engine.getState();
+  });
+
+  ipcMain.handle(IPC.SET_ONBOARDING_DISMISSED, (_event, dismissed: unknown) => {
+    engine.setOnboardingDismissed(Boolean(dismissed));
+    return engine.getState();
+  });
+
+  ipcMain.handle(IPC.SET_MINI_PILL, (_event, enabled: unknown) => {
+    engine.setMiniPill(Boolean(enabled));
+    return engine.getState();
+  });
+
+  ipcMain.handle(IPC.RESTORE_DEFAULTS, async () => {
+    await engine.restoreNetworkDefaults();
+    return engine.getState();
   });
 }

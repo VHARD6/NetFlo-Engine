@@ -30,6 +30,10 @@ const IPC = {
   SET_LAN_GATEWAY: 'netflo:set-lan-gateway',
   OPTIMIZE_TETHER: 'netflo:optimize-tether',
   RUN_DIAGNOSTICS: 'netflo:run-diagnostics',
+  SET_UI_MODE: 'netflo:set-ui-mode',
+  SET_ONBOARDING_DISMISSED: 'netflo:set-onboarding-dismissed',
+  SET_MINI_PILL: 'netflo:set-mini-pill',
+  RESTORE_DEFAULTS: 'netflo:restore-defaults',
 } as const;
 
 // ─── Expose safe IPC API to renderer ─────────────────────────
@@ -52,7 +56,8 @@ contextBridge.exposeInMainWorld('netflo', {
     adapterName: string,
     dailyCapBytes: number | null,
     actionOnExceed?: string,
-    warningThresholdPercent?: number
+    warningThresholdPercent?: number,
+    planPeriod?: 'daily' | 'monthly'
   ) =>
     ipcRenderer.invoke(
       IPC.SET_QUOTA,
@@ -60,7 +65,8 @@ contextBridge.exposeInMainWorld('netflo', {
       adapterName,
       dailyCapBytes,
       actionOnExceed,
-      warningThresholdPercent
+      warningThresholdPercent,
+      planPeriod
     ),
   resetQuota: (ifIndex: number) => ipcRenderer.invoke(IPC.RESET_QUOTA, ifIndex),
   setPowerSave: (enabled: boolean) => ipcRenderer.invoke(IPC.SET_POWER_SAVE, enabled),
@@ -74,6 +80,10 @@ contextBridge.exposeInMainWorld('netflo', {
   setLanGateway: (config: unknown) => ipcRenderer.invoke(IPC.SET_LAN_GATEWAY, config),
   optimizeTether: () => ipcRenderer.invoke(IPC.OPTIMIZE_TETHER),
   runDiagnostics: () => ipcRenderer.invoke(IPC.RUN_DIAGNOSTICS),
+  setUiMode: (uiMode: 'simple' | 'advanced') => ipcRenderer.invoke(IPC.SET_UI_MODE, uiMode),
+  setOnboardingDismissed: (dismissed: boolean) => ipcRenderer.invoke(IPC.SET_ONBOARDING_DISMISSED, dismissed),
+  setMiniPill: (enabled: boolean) => ipcRenderer.invoke(IPC.SET_MINI_PILL, enabled),
+  restoreDefaults: () => ipcRenderer.invoke(IPC.RESTORE_DEFAULTS),
 
 
   // ── Event listeners ───────────────────────────────────────

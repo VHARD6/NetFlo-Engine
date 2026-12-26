@@ -61,21 +61,24 @@ export class QuotaManager extends EventEmitter {
     adapterName: string,
     dailyCapBytes: number | null,
     actionOnExceed: 'disconnect' | 'notify-only' = 'disconnect',
-    warningThresholdPercent = 80
+    warningThresholdPercent = 80,
+    planPeriod: 'daily' | 'monthly' = 'daily'
   ): AdapterQuota {
     this.checkDayRollover();
     const existing = this.quotas.get(ifIndex);
-    const today = this.getTodayDateString();
+    const periodKey = this.getPeriodKey(planPeriod);
+    const samePeriod = existing?.lastResetDate === periodKey && (existing?.planPeriod ?? 'daily') === planPeriod;
 
     const quota: AdapterQuota = {
       ifIndex,
       adapterName,
       dailyCapBytes,
-      usedTodayBytes: existing?.lastResetDate === today ? existing.usedTodayBytes : 0,
-      lastResetDate: today,
+      usedTodayBytes: samePeriod ? existing!.usedTodayBytes : 0,
+      lastResetDate: periodKey,
+      planPeriod,
       actionOnExceed,
       warningThresholdPercent,
-      warningTriggered: existing?.warningTriggered ?? false,
+      warningTriggered: samePeriod ? (existing?.warningTriggered ?? false) : false,
       capExceeded: false,
     };
 
@@ -96,7 +99,7 @@ export class QuotaManager extends EventEmitter {
     return quota;
   }
 
-  /** Reset used bytes for today to 0 for an adapter */
+  /** Reset used bytes for current period to 0 for an adapter */
   resetQuota(ifIndex: number): void {
     const quota = this.quotas.get(ifIndex);
     if (!quota) return;
@@ -104,7 +107,7 @@ export class QuotaManager extends EventEmitter {
     quota.usedTodayBytes = 0;
     quota.warningTriggered = false;
     quota.capExceeded = false;
-    quota.lastResetDate = this.getTodayDateString();
+    quota.lastResetDate = this.getPeriodKey(quota.planPeriod ?? 'daily');
 
     this.saveToDisk();
     this.emit('quota-updated', quota);
@@ -172,15 +175,15 @@ export class QuotaManager extends EventEmitter {
     return { warning, exceeded, action };
   }
 
-  /** Ensure quotas reset when date rolls over */
+  /** Ensure quotas reset when day or month rolls over */
   private checkDayRollover(): void {
-    const today = this.getTodayDateString();
     let changed = false;
 
     for (const quota of this.quotas.values()) {
-      if (quota.lastResetDate !== today) {
+      const periodKey = this.getPeriodKey(quota.planPeriod ?? 'daily');
+      if (quota.lastResetDate !== periodKey) {
         quota.usedTodayBytes = 0;
-        quota.lastResetDate = today;
+        quota.lastResetDate = periodKey;
         quota.warningTriggered = false;
         quota.capExceeded = false;
         changed = true;
@@ -204,6 +207,11 @@ export class QuotaManager extends EventEmitter {
     this.cachedDateStr = new Date(now).toISOString().slice(0, 10);
     this.cachedDateExpiresAt = now + 30_000;
     return this.cachedDateStr;
+  }
+
+  private getPeriodKey(planPeriod: 'daily' | 'monthly'): string {
+    const day = this.getTodayDateString();
+    return planPeriod === 'monthly' ? day.slice(0, 7) : day;
   }
 
   private loadFromDisk(): void {

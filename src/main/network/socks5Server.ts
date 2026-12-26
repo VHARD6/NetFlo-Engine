@@ -164,7 +164,7 @@ export class Socks5Server extends EventEmitter {
 
     const clientIp = client.remoteAddress ?? '';
     if (this.allowedSubnetsOnly && !isPrivateSubnet(clientIp)) {
-      this.emit('log', `[SOCKS5] 🛑 Rejected external connection from ${clientIp}`);
+      this.emit('log', `[SOCKS5] Rejected external connection from ${clientIp}`);
       client.destroy();
       return;
     }
@@ -297,15 +297,16 @@ export class Socks5Server extends EventEmitter {
 
       // ── Step 6: Pipe data bidirectionally ─────────────────
       this.connectionCount++;
+      this.emit('flow-activity', { host: dstHost, processName: processName ?? undefined, adapterName: adapter.name });
       const tag = processName ? `[${processName}] ` : '';
       if (this.meetingShieldActive && isMeeting) {
         this.emit('meeting-protected');
         this.emit('log',
-          `[Meeting Shield] 🟢 Protected ${tag}${dstHost}:${dstPort} via ${adapter.name} (Latency optimized)`
+          `[Meeting Shield] Protected ${tag}${dstHost}:${dstPort} via ${adapter.name} (Latency optimized)`
         );
       } else {
         this.emit('log',
-          `[SOCKS5] [${this.connectionCount}] ${tag}${dstHost}:${dstPort} → via ${adapter.name}`
+          `[SOCKS5] [${this.connectionCount}] ${tag}${dstHost}:${dstPort} -> via ${adapter.name}`
         );
       }
 

@@ -158,7 +158,7 @@ export class HttpProxyServer extends EventEmitter {
 
     // Subnet security check
     if (this.allowedSubnetsOnly && !isPrivateSubnet(clientIp)) {
-      this.emit('log', `[HTTP Proxy] 🛑 Rejected unauthorized external connection from ${clientIp}`);
+      this.emit('log', `[HTTP Proxy] Rejected unauthorized external connection from ${clientIp}`);
       clientSocket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
       clientSocket.destroy();
       return;
@@ -245,11 +245,12 @@ export class HttpProxyServer extends EventEmitter {
       remoteSocket.write(head);
     }
 
+    this.emit('flow-activity', { host: dstHost, adapterName: adapter.name });
     if (this.meetingShieldActive && isMeeting) {
       this.emit('meeting-protected');
-      this.emit('log', `[Meeting Shield] 🟢 Protected HTTP CONNECT ${dstHost}:${dstPort} via ${adapter.name}`);
+      this.emit('log', `[Meeting Shield] Protected HTTP CONNECT ${dstHost}:${dstPort} via ${adapter.name}`);
     } else {
-      this.emit('log', `[HTTP Proxy] CONNECT ${dstHost}:${dstPort} → via ${adapter.name}`);
+      this.emit('log', `[HTTP Proxy] CONNECT ${dstHost}:${dstPort} -> via ${adapter.name}`);
     }
 
     clientSocket.setNoDelay(true);
@@ -279,7 +280,7 @@ export class HttpProxyServer extends EventEmitter {
 
     // Subnet security check
     if (this.allowedSubnetsOnly && !isPrivateSubnet(clientIp)) {
-      this.emit('log', `[HTTP Proxy] 🛑 Rejected unauthorized external upgrade from ${clientIp}`);
+      this.emit('log', `[HTTP Proxy] Rejected unauthorized external upgrade from ${clientIp}`);
       clientSocket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
       clientSocket.destroy();
       return;
@@ -390,7 +391,7 @@ export class HttpProxyServer extends EventEmitter {
 
     if (this.meetingShieldActive && isMeeting) {
       this.emit('meeting-protected');
-      this.emit('log', `[Meeting Shield] 🟢 Protected HTTP Upgrade ${dstHost}:${dstPort} via ${adapter.name}`);
+      this.emit('log', `[Meeting Shield] Protected HTTP Upgrade ${dstHost}:${dstPort} via ${adapter.name}`);
     } else {
       this.emit('log', `[HTTP Proxy] Upgrade ${dstHost}:${dstPort} → via ${adapter.name}`);
     }
@@ -549,7 +550,7 @@ export class HttpProxyServer extends EventEmitter {
     this.clientSocketCounts.set(clientIp, current + 1);
     if (current === 0) {
       this.emit('client-connected', clientIp, this.clientSocketCounts.size);
-      this.emit('log', `[LAN Gateway] 📱 Mobile/LAN device connected from ${clientIp}`);
+      this.emit('log', `[LAN Gateway] Mobile/LAN device connected from ${clientIp}`);
     }
     clientSocket.once('close', () => {
       const remaining = (this.clientSocketCounts.get(clientIp) || 1) - 1;

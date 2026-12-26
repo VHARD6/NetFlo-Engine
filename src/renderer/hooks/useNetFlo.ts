@@ -32,7 +32,8 @@ declare global {
         adapterName: string,
         dailyCapBytes: number | null,
         actionOnExceed?: string,
-        warningThresholdPercent?: number
+        warningThresholdPercent?: number,
+        planPeriod?: 'daily' | 'monthly'
       ) => Promise<NetFloState>;
       resetQuota: (ifIndex: number) => Promise<NetFloState>;
       setPowerSave: (enabled: boolean) => Promise<NetFloState>;
@@ -46,6 +47,10 @@ declare global {
       setLanGateway: (config: any) => Promise<NetFloState>;
       optimizeTether: () => Promise<NetFloState>;
       runDiagnostics: () => Promise<DiagnosticReport>;
+      setUiMode: (uiMode: 'simple' | 'advanced') => Promise<NetFloState>;
+      setOnboardingDismissed: (dismissed: boolean) => Promise<NetFloState>;
+      setMiniPill: (enabled: boolean) => Promise<NetFloState>;
+      restoreDefaults: () => Promise<NetFloState>;
       onStateUpdate: (cb: (state: NetFloState) => void) => () => void;
       onStatsUpdate: (cb: (stats: AdapterStats[]) => void) => () => void;
       onLog: (cb: (msg: string) => void) => () => void;
@@ -152,7 +157,8 @@ export function useNetFlo() {
       adapterName: string,
       dailyCapBytes: number | null,
       actionOnExceed?: string,
-      warningThresholdPercent?: number
+      warningThresholdPercent?: number,
+      planPeriod?: 'daily' | 'monthly'
     ) => {
       setState(
         await window.netflo.setQuota(
@@ -160,7 +166,8 @@ export function useNetFlo() {
           adapterName,
           dailyCapBytes,
           actionOnExceed,
-          warningThresholdPercent
+          warningThresholdPercent,
+          planPeriod
         )
       );
     },
@@ -214,6 +221,24 @@ export function useNetFlo() {
     }
   }, []);
 
+  const setUiMode = useCallback(async (uiMode: 'simple' | 'advanced') => {
+    setState(await window.netflo.setUiMode(uiMode));
+  }, []);
+
+  const setOnboardingDismissed = useCallback(async (dismissed: boolean) => {
+    setState(await window.netflo.setOnboardingDismissed(dismissed));
+  }, []);
+
+  const setMiniPill = useCallback(async (enabled: boolean) => {
+    setState(await window.netflo.setMiniPill(enabled));
+  }, []);
+
+  const restoreDefaults = useCallback(async () => {
+    setLoading(true);
+    try { setState(await window.netflo.restoreDefaults()); }
+    finally { setLoading(false); }
+  }, []);
+
   return {
     state,
     stats,
@@ -241,6 +266,10 @@ export function useNetFlo() {
     setLanGateway,
     optimizeTether,
     runDiagnostics,
+    setUiMode,
+    setOnboardingDismissed,
+    setMiniPill,
+    restoreDefaults,
     isRunning: state?.status === 'running',
     isStopped: state?.status === 'stopped',
   };

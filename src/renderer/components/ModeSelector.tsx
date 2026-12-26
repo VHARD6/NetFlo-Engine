@@ -19,31 +19,31 @@ interface ModeOption {
 const MODES: ModeOption[] = [
   {
     value: 'weighted',
-    label: 'Weighted Capacity Balancing',
+    label: 'Combine Speed (Smart)',
     badge: 'Best for 5G + Wi-Fi',
     icon: <IconLayers size={14} className="text-emerald-400" />,
-    description: 'Steers proportionally more concurrent streams to the faster link (using live observed peak throughput and link speed) so a fast 5G handset is never capped by a slower Wi-Fi plan.',
+    description: 'Sends proportionally more downloads to whichever connection is faster so a quick 5G phone is never slowed down by weaker Wi-Fi.',
   },
   {
     value: 'round-robin',
-    label: 'Round-Robin Stream Balancing',
-    badge: 'Equal Split',
+    label: 'Equal Split',
+    badge: '1:1 Balance',
     icon: <IconLayers size={14} className="text-indigo-400" />,
-    description: 'Distributes concurrent TCP flows evenly (1:1) across all bonded interfaces. Best when both links have similar speeds.',
+    description: 'Splits connections evenly across every active network. Best when both connections have similar speeds.',
   },
   {
     value: 'failover',
-    label: 'Failover Sentinel',
-    badge: 'Zero Interruption',
+    label: 'Backup Only (Anti-Disconnect)',
+    badge: 'Never Drop',
     icon: <IconShield size={14} className="text-emerald-400" />,
-    description: 'Channels all traffic through the primary low-latency link; hot-swaps to backup links in 150ms upon connection loss.',
+    description: 'Uses your main connection and automatically shifts new traffic to your backup link if internet cuts out.',
   },
   {
     value: 'gaming',
-    label: 'Gaming & Latency Prioritization',
+    label: 'Low Ping (Gaming & Calls)',
     badge: 'Low Jitter',
     icon: <IconActivity size={14} className="text-sky-400" />,
-    description: 'Pins games, Discord, and VoIP to the lowest ping adapter while balancing background downloads across other links.',
+    description: 'Keeps games, Discord, and video calls on your lowest-latency connection while splitting downloads across all links.',
   },
 ];
 
@@ -51,9 +51,9 @@ export function ModeSelector({ mode, onChange, disabled }: ModeSelectorProps) {
   return (
     <div className="glass-panel p-4 space-y-3">
       <div className="flex items-center justify-between pb-1">
-        <span className="section-label">Layer 4 Dispatch Engine</span>
+        <span className="section-label">Connection Mode</span>
         <span className="text-[11px] font-mono text-zinc-400">
-          Current Algorithm: <span className="text-zinc-200 capitalize font-medium">{mode}</span>
+          Active: <span className="text-zinc-200 capitalize font-medium">{mode}</span>
         </span>
       </div>
 
